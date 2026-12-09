@@ -807,9 +807,8 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
   assert.ok(indexHtml.includes('"HomeAndConstructionBusiness"') || indexHtml.includes('"LocalBusiness"'), 'Missing LocalBusiness schema');
   assert.ok(indexHtml.includes('"sameAs"'), 'Missing sameAs external profiles');
   assert.ok(indexHtml.includes('https://instagram.com/tankmanpro'));
-  assert.ok(indexHtml.includes('https://wa.me/919648175639'));
-  assert.ok(indexHtml.includes('tel:+919648175639'), 'Missing machine-readable tel: link');
-  assert.ok(indexHtml.includes('mailto:support@tankmanpro.com'), 'Missing machine-readable mailto: link');
+  assert.ok(indexHtml.includes('href="/booking-request"'));
+  assert.doesNotMatch(indexHtml, /paymentAccepted|Razorpay|wa\.me|mailto:/i, 'Static metadata must not imply active checkout or publish direct contact details');
   assert.ok(indexHtml.includes('href="/about"'), 'Missing about link');
   assert.ok(indexHtml.includes('href="/contact"'), 'Missing contact link');
   assert.ok(indexHtml.includes('href="/terms"'), 'Missing terms link');

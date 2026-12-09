@@ -1,5 +1,5 @@
 import { hashVendorPassword, isCurrentSession, isStrongNewPortalPassword, newSessionToken, verifyFirebaseIdentity, verifyVendorPassword } from './src/lib/serverAuth.ts';
-import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isLaunchArea, isPublicCategory, isPublicService, isRealVendor } from './src/data/launchCities.ts';
+import { LAUNCH_CITIES, isPublicCategory, isPublicService, isRealVendor } from './src/data/launchCities.ts';
 import dotenv from 'dotenv';
 dotenv.config();
 import fs from 'fs';
@@ -79,6 +79,8 @@ import type {
   QuoteRequestPayload,
   Service,
   ServiceArea,
+  ServiceRequest,
+  ServiceRequestStatus,
   Vendor,
   VendorStatus,
   WaitlistEntry,
@@ -90,10 +92,17 @@ const __dirname = path.dirname(__filename);
 // Permanent Platform Database State (Loaded from disk & synced with Cloud Firestore)
 const platformDb = loadPlatformDatabase();
 
-let liveCities: City[] = [
-  ...platformDb.cities,
-  ...LAUNCH_CITIES.filter(city => !platformDb.cities.some(existing => existing.id === city.id)),
+// One-time legacy migration: the four launch locations were originally fixed public seeds.
+const configuredCities = platformDb.cities || [];
+const hasRequestSchema = Array.isArray(platformDb.serviceRequests);
+let liveCities: City[] = hasRequestSchema ? configuredCities : [
+  ...configuredCities.map(city => {
+    const seed = LAUNCH_CITIES.find(item => item.id === city.id);
+    return city.isDemo && seed ? { ...city, ...seed } : city;
+  }),
+  ...LAUNCH_CITIES.filter(city => !configuredCities.some(existing => existing.id === city.id)),
 ];
+const serviceRequests = platformDb.serviceRequests || [];
 let liveServiceAreas: ServiceArea[] = platformDb.serviceAreas;
 let liveCategories: Category[] = platformDb.categories;
 let liveServices: Service[] = platformDb.services;
@@ -132,6 +141,7 @@ function getCurrentDatabaseSnapshot(): PlatformDatabase {
     cmsSettings: liveCmsSettings,
     waitlistEntries,
     contactSubmissions,
+    serviceRequests,
     version: '1.0.0',
     updatedAtIso: new Date().toISOString(),
   };
@@ -144,7 +154,18 @@ function syncLiveDatabase() {
   if (!savePlatformDatabase(getCurrentDatabaseSnapshot())) throw new Error('The database could not be written.');
 }
 const withoutVendorCredentials = ({ password, passwordHash, ...vendor }: Vendor) => vendor;
-const publicCoverage = () => liveServiceAreas.filter(isLaunchArea);
+const publicCities = () => liveCities.filter(city => city.active && !city.isDemo);
+const publicCityNames = () => publicCities().map(city => city.name).join(' · ');
+const publicCoverage = () => {
+  const ids = new Set(publicCities().map(city => city.id));
+  return liveServiceAreas.filter(area => area.active && !area.isDemo && ids.has(area.cityId));
+};
+const requestPublicView = (request: ServiceRequest) => ({
+  trackingCode: request.trackingCode, serviceTitle: request.serviceTitle, cityName: request.cityName,
+  pinCode: request.pinCode, preferredDate: request.preferredDate, status: request.status,
+  createdAtIso: request.createdAtIso, updatedAtIso: request.updatedAtIso,
+});
+const requestAdminView = ({ trackingCode, idempotencyKey, ...request }: ServiceRequest) => request;
 const publicPartners = () => liveVendors.filter(isRealVendor);
 const publicPrices = () => livePriceOverrides.filter(p => !p.isDemo);
 const publicCoupons = () => liveCoupons.filter(c => !c.isDemo);
@@ -413,6 +434,7 @@ async function startServer() {
       cmsSettings: liveCmsSettings,
       waitlistEntries,
       contactSubmissions,
+      serviceRequests: serviceRequests.map(requestAdminView),
     });
   });
 
@@ -424,6 +446,36 @@ async function startServer() {
       ok: true,
       metrics,
     });
+  });
+
+  app.post('/api/admin/service-requests/:id/status', (req, res) => {
+    const request = serviceRequests.find(entry => entry.id === req.params.id);
+    if (!request) {
+      res.status(404).json({ error: 'Request not found.' });
+      return;
+    }
+    const status = req.body?.status as ServiceRequestStatus;
+    const allowed: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {
+      pending: ['contacted', 'cancelled'], contacted: ['closed', 'cancelled'], closed: [], cancelled: [],
+    };
+    if (status === request.status) {
+      res.json({ request: requestAdminView(request) });
+      return;
+    }
+    if (!allowed[request.status].includes(status)) {
+      res.status(409).json({ error: 'This request status change is not available.' });
+      return;
+    }
+    const previous = { status: request.status, updatedAtIso: request.updatedAtIso };
+    request.status = status;
+    request.updatedAtIso = new Date().toISOString();
+    try { syncLiveDatabase(); } catch {
+      Object.assign(request, previous);
+      res.status(503).json({ error: 'Request could not be saved. Please try again.' });
+      return;
+    }
+    void mirrorToFirestore('service_requests', request.id, request);
+    res.json({ request: requestAdminView(request) });
   });
 
   // 2A-2. Admin 1-Click Database JSON Backup Download
@@ -507,7 +559,11 @@ async function startServer() {
         .toLowerCase()
         .trim()
         .replace(/[^a-z0-9]+/g, '-');
-    const basePricePaise = Number(payload.basePricePaise || 49900);
+    const basePricePaise = Number(payload.basePricePaise);
+    if (!Number.isSafeInteger(basePricePaise) || basePricePaise < 1) {
+      res.status(400).json({ error: 'Enter an explicitly approved base price before publishing a service.' });
+      return;
+    }
     const durationMinutes = Number(payload.durationMinutes || 60);
 
     const newService: Service = {
@@ -521,28 +577,25 @@ async function startServer() {
       fullDescription:
         payload.fullDescription ||
         payload.shortDescription ||
-        'Delivered by background-verified TankmanPro technicians using commercial-grade equipment.',
+        'Contact TankmanPro to confirm service scope and availability.',
       illustrationKey: payload.illustrationKey || 'water-tank',
-      imageUrl: payload.imageUrl || '/assets/tankmanpro/water-tank.jpg',
+      imageUrl: payload.imageUrl || '',
       durationMinutes,
       basePricePaise,
-      regularPricePaise: payload.regularPricePaise || Math.round(basePricePaise * 1.25),
+      regularPricePaise: payload.regularPricePaise || basePricePaise,
       defaultPricingMode: payload.defaultPricingMode || 'city_fixed',
       cityModeOverrides: payload.cityModeOverrides || {},
       inclusions:
         payload.inclusions && payload.inclusions.length > 0
           ? payload.inclusions
-          : [
-              'Complete mechanised cleaning & inspection',
-              'Eco-safe sanitization & post-service cleanup',
-            ],
+          : [],
       exclusions:
         payload.exclusions && payload.exclusions.length > 0
           ? payload.exclusions
-          : ['Major civil masonry or structural replacements'],
-      preparationInstructions: ['Ensure water and power point access near work area'],
-      warrantySummary: payload.warrantySummary || '7-Day Service Quality Guarantee',
-      cancellationPolicySummary: 'Free cancellation up to 3 hours before scheduled slot.',
+          : [],
+      preparationInstructions: payload.preparationInstructions || [],
+      warrantySummary: payload.warrantySummary || '',
+      cancellationPolicySummary: payload.cancellationPolicySummary || '',
       variants:
         payload.variants && payload.variants.length > 0
           ? payload.variants
@@ -554,8 +607,8 @@ async function startServer() {
                 scopeSummary: payload.shortDescription || 'Complete standard service scope',
                 durationMinutes,
                 basePricePaise,
-                regularPricePaise: Math.round(basePricePaise * 1.25),
-                imageUrl: payload.imageUrl || '/assets/tankmanpro/water-tank.jpg',
+                regularPricePaise: basePricePaise,
+                imageUrl: payload.imageUrl || '',
                 active: true,
               },
             ],
@@ -565,7 +618,7 @@ async function startServer() {
       supportedCityIds:
         payload.supportedCityIds && payload.supportedCityIds.length > 0
           ? payload.supportedCityIds
-          : liveCities.filter((c) => c.active).map((c) => c.id),
+          : publicCities().map((c) => c.id),
       bookingRequirements: payload.bookingRequirements || {
         requireTankCapacity: false,
         requireUnitCount: true,
@@ -832,6 +885,10 @@ async function startServer() {
     const cityIdx = liveCities.findIndex((c) => c.id === id);
     if (cityIdx < 0) {
       res.status(404).json({ error: 'City not found.' });
+      return;
+    }
+    if (serviceRequests.some(r => r.cityId === id && (r.status === 'pending' || r.status === 'contacted'))) {
+      res.status(409).json({ error: 'This city has open requests. Deactivate it instead of deleting it.' });
       return;
     }
     const removedCity = liveCities[cityIdx];
@@ -2465,7 +2522,7 @@ async function startServer() {
   app.get('/api/public/service-areas', (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
     if (pin) {
-      const result = lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage());
+      const result = lookupPinCoverage(pin, publicCities(), publicCoverage());
       res.json({
         ...result,
         isDemoData: false,
@@ -2474,9 +2531,9 @@ async function startServer() {
     }
 
     res.json({
-      cities: LAUNCH_CITIES,
+      cities: publicCities(),
       serviceAreas: publicCoverage(),
-      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
+      cmsSettings: { ...liveCmsSettings, announcementText: publicCityNames() },
       isDemoData: false,
     });
   });
@@ -2485,7 +2542,7 @@ async function startServer() {
   app.get('/api/public/catalog', (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
     const pinLookup = pin
-      ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage())
+      ? lookupPinCoverage(pin, publicCities(), publicCoverage())
       : null;
     const activeCityId = pinLookup?.serviceable ? pinLookup.city?.id : undefined;
 
@@ -2574,12 +2631,12 @@ async function startServer() {
     res.json({
       categories: publishedCategories,
       services: publishedServices,
-      cities: LAUNCH_CITIES,
+      cities: publicCities(),
       serviceAreas: publicCoverage(),
       vendors: publicVendors,
       priceOverrides: publicPrices().filter((po) => po.active),
       coupons: publicCoupons().filter((c) => c.active),
-      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
+      cmsSettings: { ...liveCmsSettings, announcementText: publicCityNames() },
       pinResolution: pinLookup,
       isDemoData: false,
     });
@@ -2606,7 +2663,7 @@ async function startServer() {
       service.variants.find((v) => v.active)!;
 
     const pinLookup = pin
-      ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage())
+      ? lookupPinCoverage(pin, publicCities(), publicCoverage())
       : null;
 
     let pricingMode = service.defaultPricingMode;
@@ -2665,7 +2722,7 @@ async function startServer() {
         selectedVendorUid: body.selectedVendorUid ? String(body.selectedVendorUid) : undefined,
         couponCode: body.couponCode ? String(body.couponCode) : undefined,
       },
-      cities: LAUNCH_CITIES,
+      cities: publicCities(),
       serviceAreas: publicCoverage(),
       services: liveServices.filter(isPublicService),
       vendors: publicPartners(),
@@ -2704,7 +2761,7 @@ async function startServer() {
         ? req.query.selectedVendorUid.trim()
         : undefined;
 
-    const pinLookup = lookupPinCoverage(pinCode, LAUNCH_CITIES, publicCoverage());
+    const pinLookup = lookupPinCoverage(pinCode, publicCities(), publicCoverage());
     if (!pinLookup.serviceable || !pinLookup.city) {
       res.json({
         serviceable: false,
@@ -2767,7 +2824,7 @@ async function startServer() {
 
     const result = createCustomerBookingTransaction({
       input,
-      cities: LAUNCH_CITIES,
+      cities: publicCities(),
       serviceAreas: publicCoverage(),
       services: liveServices.filter(isPublicService),
       vendors: publicPartners(),
@@ -2987,6 +3044,92 @@ async function startServer() {
     });
   });
 
+  // A request is not a booking, quote, vendor assignment, or payment.
+  const requestLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15,
+    message: 'Too many requests. Please try again in a minute.' });
+
+  app.get('/api/public/service-request-options', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    const services = new Map(liveServices.filter(s => s.status === 'published' && isPublicService(s))
+      .map(({ id, title }) => [id, { id, title }]));
+    res.json({ cities: publicCities().map(({ id, name, state }) => ({ id, name, state })),
+      services: [...services.values()].sort((a,b) => a.title.localeCompare(b.title)) });
+  });
+
+  app.post('/api/public/service-requests', requestLimiter, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const data = req.body || {};
+    const clean = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+    const idempotencyKey = clean(data.idempotencyKey);
+    const cityId = clean(data.cityId);
+    const serviceId = clean(data.serviceId);
+    const pinCode = clean(data.pinCode);
+    const customerName = clean(data.customerName);
+    const phone = clean(data.phone);
+    const details = clean(data.details);
+    const preferredDate = clean(data.preferredDate);
+    const day = preferredDate ? new Date(preferredDate + 'T00:00:00Z') : null;
+    if (!/^[a-f0-9-]{36}$/i.test(idempotencyKey) || !/^[1-9]\d{5}$/.test(pinCode)
+        || !/^[6-9]\d{9}$/.test(phone) || customerName.length < 2 || customerName.length > 100
+        || details.length > 500 || data.consent !== true
+        || (day && (!/^\d{4}-\d{2}-\d{2}$/.test(preferredDate) || !Number.isFinite(day.getTime())
+         || day.toISOString().slice(0,10) !== preferredDate || preferredDate < new Date().toISOString().slice(0,10)))) {
+      res.status(400).json({ error: 'Enter a six-digit PIN, your name, a valid mobile number, and consent to a callback.' });
+      return;
+    }
+    const prior = serviceRequests.find(request => request.idempotencyKey === idempotencyKey);
+    if (prior) {
+      if (prior.phone !== phone || prior.cityId !== cityId || prior.pinCode !== pinCode
+        || prior.serviceId !== serviceId || prior.customerName !== customerName
+        || (prior.details || '') !== details || (prior.preferredDate || '') !== preferredDate) {
+        res.status(409).json({ error: 'This request key was already used. Start a new request.' });
+        return;
+      }
+      res.json({ request: requestPublicView(prior), duplicatePrevented: true });
+      return;
+    }
+    const city = publicCities().find(item => item.id === cityId);
+    const service = liveServices.find(item => item.id === serviceId && item.status === 'published' && isPublicService(item));
+    if (!city || !service) {
+      res.status(400).json({ error: 'Select an active city and published service.' });
+      return;
+    }
+    const knownArea = publicCoverage().find(area => area.pinCode === pinCode);
+    if (knownArea && knownArea.cityId !== city.id) {
+      res.status(400).json({ error: 'This PIN is registered to another TankmanPro city. Check the city and PIN.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const request: ServiceRequest = {
+      id: crypto.randomUUID(), trackingCode: `REQ-${crypto.randomBytes(16).toString('hex').toUpperCase()}`,
+      idempotencyKey, cityId, cityName: city.name, serviceId, serviceTitle: service.title,
+      pinCode, customerName, phone, details: details || undefined, preferredDate: preferredDate || undefined,
+      status: 'pending', createdAtIso: now, updatedAtIso: now,
+    };
+    serviceRequests.unshift(request);
+    try { syncLiveDatabase(); } catch {
+      serviceRequests.shift();
+      res.status(503).json({ error: 'Request could not be saved. Please try again.' });
+      return;
+    }
+    void mirrorToFirestore('service_requests', request.id, request);
+    res.status(201).json({ request: requestPublicView(request), duplicatePrevented: false });
+  });
+
+  app.post('/api/public/service-requests/lookup', requestLimiter, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const code = typeof req.body?.trackingCode === 'string' ? req.body.trackingCode.trim().toUpperCase() : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const request = /^REQ-[0-9A-F]{32}$/.test(code) && /^[6-9]\d{9}$/.test(phone)
+      ? serviceRequests.find(entry => entry.phone === phone && securePasswordMatch(entry.trackingCode, code))
+      : undefined;
+    if (!request) {
+      res.status(404).json({ error: 'No request found for that tracking code and mobile number.' });
+      return;
+    }
+    res.json({ request: requestPublicView(request) });
+  });
+
   // 10. Uncovered PIN Code Opt-In Waitlist
   app.post('/api/public/waitlist', (req, res) => {
     const { pinCode, customerName, phoneOrEmail, requestedServiceSlug, consentGiven } =
@@ -3066,7 +3209,7 @@ async function startServer() {
     });
   });
 
-  const TANKMAN_HOMEPAGE_MARKDOWN = `# TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services
+  const getHomepageMarkdown = () => `# TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services
 
 > On-demand mechanized water tank cleaning, certified electrician repairs, licensed plumbing, interior/exterior painting, carpentry, and AC service with service enquiries in Delhi, Shahjahanpur, Sitapur, and Bareilly.
 
@@ -3092,7 +3235,7 @@ async function startServer() {
 11. **Car & Bike Wash (cat_vehicle_wash):** Doorstep foam wash, exterior wax, interior vacuuming. Starting from ₹199.
 
 ## Service enquiries
-${LAUNCH_CITY_NAMES}
+${publicCityNames()}
 Contact TankmanPro to confirm coverage for your PIN code.
 
 ## Machine-Readable Resources
@@ -3137,7 +3280,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
     if (fs.existsSync(llmsPath)) {
       res.sendFile(llmsPath);
     } else {
-      res.send(TANKMAN_HOMEPAGE_MARKDOWN);
+      res.send(getHomepageMarkdown());
     }
   });
 
@@ -3148,7 +3291,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
     if (fs.existsSync(llmsFullPath)) {
       res.sendFile(llmsFullPath);
     } else {
-      res.send(TANKMAN_HOMEPAGE_MARKDOWN);
+      res.send(getHomepageMarkdown());
     }
   });
 
@@ -3172,7 +3315,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
   app.get('/api/markdown', (_req, res) => {
     res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
     res.setHeader('Link', AGENT_LINK_HEADER);
-    res.send(TANKMAN_HOMEPAGE_MARKDOWN);
+    res.send(getHomepageMarkdown());
   });
 
   app.get('/api/mcp', (_req, res) => {
@@ -3208,6 +3351,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
     '/service-areas',
     '/how-it-works',
     '/booking',
+    '/booking-request',
     '/checkout',
     '/about',
     '/contact',
@@ -3279,7 +3423,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
       ) {
         res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
         res.setHeader('Link', AGENT_LINK_HEADER);
-        res.send(TANKMAN_HOMEPAGE_MARKDOWN);
+        res.send(getHomepageMarkdown());
         return;
       }
 
@@ -3311,7 +3455,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
       ) {
         res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
         res.setHeader('Link', AGENT_LINK_HEADER);
-        res.send(TANKMAN_HOMEPAGE_MARKDOWN);
+        res.send(getHomepageMarkdown());
         return;
       }
 

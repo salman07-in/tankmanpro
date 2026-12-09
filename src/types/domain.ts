@@ -504,3 +504,22 @@ export interface CmsSettings {
   faqs: ServiceFAQ[];
   updatedAtIso: string;
 }
+
+export type ServiceRequestStatus = 'pending' | 'contacted' | 'closed' | 'cancelled';
+export interface ServiceRequest {
+  id: string;
+  trackingCode: string;
+  idempotencyKey: string;
+  cityId: string;
+  cityName: string;
+  serviceId: string;
+  serviceTitle: string;
+  pinCode: string;
+  customerName: string;
+  phone: string;
+  preferredDate?: string;
+  details?: string;
+  status: ServiceRequestStatus;
+  createdAtIso: string;
+  updatedAtIso: string;
+}

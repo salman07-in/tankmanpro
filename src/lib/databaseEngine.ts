@@ -21,6 +21,7 @@ import type {
   PriceOverride,
   Service,
   ServiceArea,
+  ServiceRequest,
   Vendor,
   WaitlistEntry,
 } from '../types/domain.ts';
@@ -59,6 +60,7 @@ export interface PlatformDatabase {
   notifications: PortalNotification[];
   cmsSettings: CmsSettings;
   waitlistEntries: WaitlistEntry[];
+  serviceRequests?: ServiceRequest[];
   contactSubmissions: Array<{
     id: string;
     name: string;
@@ -89,6 +91,7 @@ function createInitialDatabase(): PlatformDatabase {
     cmsSettings: { ...structuredClone(INITIAL_CMS_SETTINGS), announcementText: LAUNCH_CITY_NAMES },
     waitlistEntries: [],
     contactSubmissions: [],
+    serviceRequests: [],
     version: '1.0.0',
     updatedAtIso: new Date().toISOString(),
   };
@@ -155,6 +158,10 @@ export async function mirrorToFirestore(collectionName: string, docId: string, p
     const docRef = doc(db, collectionName, docId);
     const record = JSON.parse(JSON.stringify(payload));
     if (collectionName === 'bookings') delete record.customerAccessCode;
+    if (collectionName === 'service_requests') {
+      delete record.trackingCode;
+      delete record.idempotencyKey;
+    }
     if (collectionName === 'vendors') {
       delete record.password;
       delete record.passwordHash;
@@ -197,6 +204,7 @@ export function getDatabaseMetrics(currentDb: PlatformDatabase) {
     fileSizeBytes,
     fileSizeKb: (fileSizeBytes / 1024).toFixed(2),
     totalBookings: currentDb.bookings?.length || 0,
+    totalServiceRequests: currentDb.serviceRequests?.length || 0,
     totalVendors: currentDb.vendors?.length || 0,
     totalServices: currentDb.services?.length || 0,
     totalCities: currentDb.cities?.length || 0,

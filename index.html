@@ -19,149 +19,145 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
 
-    <script type="application/ld+json">
+    <script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@graph": [
     {
-      "@context": "https://schema.org",
-      "@graph": [
+      "@type": [
+        "HomeAndConstructionBusiness",
+        "LocalBusiness",
+        "Organization"
+      ],
+      "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization",
+      "name": "TankmanPro",
+      "legalName": "TankmanPro India",
+      "url": "https://wheat-wallaby-789247.hostingersite.com/",
+      "description": "Request home services and confirm availability and pricing with TankmanPro before booking.",
+      "currenciesAccepted": "INR",
+      "sameAs": [
+        "https://instagram.com/tankmanpro",
+        "https://tankmanpro.com"
+      ],
+      "areaServed": [
         {
-          "@type": ["HomeAndConstructionBusiness", "LocalBusiness", "Organization"],
-          "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization",
-          "name": "TankmanPro",
-          "legalName": "TankmanPro India",
-          "url": "https://wheat-wallaby-789247.hostingersite.com/",
-          "description": "Professional on-demand home maintenance services platform specializing in mechanized 4-stage water tank cleaning, certified electrician repairs, plumbing, painting, carpentry, and AC service across verified Indian PIN codes.",
-          "telephone": "+91-96481-75639",
-          "email": "support@tankmanpro.com",
-          "priceRange": "₹149 - ₹4999",
-          "currenciesAccepted": "INR",
-          "paymentAccepted": "Cash, Credit Card, Debit Card, UPI, Net Banking, Razorpay",
-          "openingHoursSpecification": [
-            {
-              "@type": "OpeningHoursSpecification",
-              "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
-              "opens": "07:00",
-              "closes": "21:00"
-            }
-          ],
-          "sameAs": [
-            "https://instagram.com/tankmanpro",
-            "https://wa.me/919648175639",
-            "https://tankmanpro.com"
-          ],
-          "address": {
-            "@type": "PostalAddress",
-            "addressLocality": "Shahjahanpur",
-            "addressRegion": "Uttar Pradesh",
-            "postalCode": "242001",
-            "addressCountry": "IN"
-          },
-          "areaServed": [
-            { "@type": "City", "name": "Delhi" },
-            { "@type": "City", "name": "Shahjahanpur" },
-            { "@type": "City", "name": "Sitapur" },
-            { "@type": "City", "name": "Bareilly" }
-          ]
+          "@type": "City",
+          "name": "Delhi"
         },
         {
-          "@type": "WebSite",
-          "@id": "https://wheat-wallaby-789247.hostingersite.com/#website",
-          "url": "https://wheat-wallaby-789247.hostingersite.com/",
-          "name": "TankmanPro",
-          "publisher": { "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization" },
-          "potentialAction": {
-            "@type": "SearchAction",
-            "target": "https://wheat-wallaby-789247.hostingersite.com/services?search={search_term_string}",
-            "query-input": "required name=search_term_string"
+          "@type": "City",
+          "name": "Shahjahanpur"
+        },
+        {
+          "@type": "City",
+          "name": "Sitapur"
+        },
+        {
+          "@type": "City",
+          "name": "Bareilly"
+        }
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://wheat-wallaby-789247.hostingersite.com/#website",
+      "url": "https://wheat-wallaby-789247.hostingersite.com/",
+      "name": "TankmanPro",
+      "publisher": {
+        "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization"
+      },
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://wheat-wallaby-789247.hostingersite.com/services?search={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://wheat-wallaby-789247.hostingersite.com/#webpage",
+      "url": "https://wheat-wallaby-789247.hostingersite.com/",
+      "name": "TankmanPro — Professional Water Tank Cleaning & Home Maintenance",
+      "isPartOf": {
+        "@id": "https://wheat-wallaby-789247.hostingersite.com/#website"
+      },
+      "about": {
+        "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization"
+      }
+    },
+    {
+      "@type": "ItemList",
+      "@id": "https://wheat-wallaby-789247.hostingersite.com/#services",
+      "name": "TankmanPro Core Home Services",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "item": {
+            "@type": "Service",
+            "name": "Mechanized Water Tank Cleaning",
+            "description": "4-stage scientific cleaning with sludge dewatering, high pressure scrubbing, vacuum extraction, and UV antibacterial treatment."
           }
         },
         {
-          "@type": "WebPage",
-          "@id": "https://wheat-wallaby-789247.hostingersite.com/#webpage",
-          "url": "https://wheat-wallaby-789247.hostingersite.com/",
-          "name": "TankmanPro — Professional Water Tank Cleaning & Home Maintenance",
-          "isPartOf": { "@id": "https://wheat-wallaby-789247.hostingersite.com/#website" },
-          "about": { "@id": "https://wheat-wallaby-789247.hostingersite.com/#organization" }
+          "@type": "ListItem",
+          "position": 2,
+          "item": {
+            "@type": "Service",
+            "name": "Certified Electrician Services",
+            "description": "53 electrical variants including switches, wiring, fans, lighting, MCB distribution, inverter setup."
+          }
         },
         {
-          "@type": "ItemList",
-          "@id": "https://wheat-wallaby-789247.hostingersite.com/#services",
-          "name": "TankmanPro Core Home Services",
-          "itemListElement": [
-            {
-              "@type": "ListItem",
-              "position": 1,
-              "item": {
-                "@type": "Service",
-                "name": "Mechanized Water Tank Cleaning",
-                "description": "4-stage scientific cleaning with sludge dewatering, high pressure scrubbing, vacuum extraction, and UV antibacterial treatment.",
-                "offers": { "@type": "Offer", "price": "499.00", "priceCurrency": "INR" }
-              }
-            },
-            {
-              "@type": "ListItem",
-              "position": 2,
-              "item": {
-                "@type": "Service",
-                "name": "Certified Electrician Services",
-                "description": "53 electrical variants including switches, wiring, fans, lighting, MCB distribution, inverter setup.",
-                "offers": { "@type": "Offer", "price": "149.00", "priceCurrency": "INR" }
-              }
-            },
-            {
-              "@type": "ListItem",
-              "position": 3,
-              "item": {
-                "@type": "Service",
-                "name": "Plumber & Sanitary Services",
-                "description": "18 plumbing variants including bath fittings, taps, showers, basin, drainage, grouting.",
-                "offers": { "@type": "Offer", "price": "149.00", "priceCurrency": "INR" }
-              }
-            },
-            {
-              "@type": "ListItem",
-              "position": 4,
-              "item": {
-                "@type": "Service",
-                "name": "AC Service & Repair",
-                "description": "Split & window AC jet foam cleaning, gas leakage check, cooling diagnostics.",
-                "offers": { "@type": "Offer", "price": "499.00", "priceCurrency": "INR" }
-              }
-            }
-          ]
+          "@type": "ListItem",
+          "position": 3,
+          "item": {
+            "@type": "Service",
+            "name": "Plumber & Sanitary Services",
+            "description": "18 plumbing variants including bath fittings, taps, showers, basin, drainage, grouting."
+          }
         },
         {
-          "@type": "FAQPage",
-          "@id": "https://wheat-wallaby-789247.hostingersite.com/#faq",
-          "mainEntity": [
-            {
-              "@type": "Question",
-              "name": "How does mechanized water tank cleaning work?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "TankmanPro utilizes a 4-step scientific mechanized procedure: high-pressure rotary sludge dewatering, mechanical wall scrubbing, slurry vacuuming, and UV antibacterial sterilization without harmful chemicals."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "What locations does TankmanPro service?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Contact TankmanPro to check service availability for your PIN in Delhi, Shahjahanpur, Sitapur and Bareilly."
-              }
-            },
-            {
-              "@type": "Question",
-              "name": "How can I book or contact customer support?",
-              "acceptedAnswer": {
-                "@type": "Answer",
-                "text": "Book online at https://wheat-wallaby-789247.hostingersite.com/booking, call +91 96481 75639, or message WhatsApp https://wa.me/919648175639."
-              }
-            }
-          ]
+          "@type": "ListItem",
+          "position": 4,
+          "item": {
+            "@type": "Service",
+            "name": "AC Service & Repair",
+            "description": "Split & window AC jet foam cleaning, gas leakage check, cooling diagnostics."
+          }
+        }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://wheat-wallaby-789247.hostingersite.com/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "How does mechanized water tank cleaning work?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "TankmanPro utilizes a 4-step scientific mechanized procedure: high-pressure rotary sludge dewatering, mechanical wall scrubbing, slurry vacuuming, and UV antibacterial sterilization without harmful chemicals."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What locations does TankmanPro service?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Contact TankmanPro to check service availability for your PIN in Delhi, Shahjahanpur, Sitapur and Bareilly."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How can I book or contact customer support?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Submit a service request on /booking-request. The team will verify the PIN, availability and pricing before booking."
+          }
         }
       ]
     }
-    </script>
+  ]
+}</script>
   </head>
   <body class="bg-white text-slate-900 antialiased selection:bg-teal-700 selection:text-white">
     <div id="root">
@@ -170,7 +166,7 @@
         <nav aria-label="Main Navigation">
           <a href="/">Home</a> |
           <a href="/services">Services</a> |
-          <a href="/booking">Book Service</a> |
+          <a href="/booking-request">Request a service</a> |
           <a href="/about">About Us</a> |
           <a href="/contact">Contact</a> |
           <a href="/terms">Terms</a> |
@@ -186,29 +182,24 @@
           </p>
 
           <section aria-labelledby="contact-heading">
-            <h2 id="contact-heading">Immediate Contact & Customer Support</h2>
-            <p>
-              Telephone Helpline: <a href="tel:+919648175639" itemprop="telephone">+91 96481 75639</a><br />
-              Email Inquiries: <a href="mailto:support@tankmanpro.com" itemprop="email">support@tankmanpro.com</a><br />
-              WhatsApp Direct Booking: <a href="https://wa.me/919648175639" rel="noopener noreferrer">Message +91 96481 75639</a><br />
-              Headquarters: Shahjahanpur, Uttar Pradesh 242001, India
-            </p>
+            <h2 id="contact-heading">Booking requests and support</h2>
+            <p><a href="/booking-request">Request a home service</a> or <a href="/contact">contact TankmanPro</a>. Our team verifies your PIN, availability and price before confirming. No payment is collected with a request.</p>
           </section>
 
           <section aria-labelledby="services-heading">
             <h2 id="services-heading">Home service categories</h2>
             <ul>
-              <li><strong>Water Tank Cleaning:</strong> 4-stage scientific mechanized process (sludge dewatering, high pressure scrubbing, vacuum extraction, UV antibacterial treatment). 500L to 5000L tanks. Starting from ₹499.</li>
-              <li><strong>Electrician Services:</strong> 53 bookable variants including switchboards, fans, concealed wiring, MCB distribution, inverter setup. Starting from ₹149.</li>
-              <li><strong>Plumber & Sanitary Services:</strong> 18 variants including taps, showers, washbasins, waste pipes, bathroom drainage, grouting. Starting from ₹149.</li>
-              <li><strong>AC Service & Repair:</strong> Split and window AC jet pump foam cleaning, gas leakage check, cooling diagnostics. Starting from ₹499.</li>
-              <li><strong>Sofa, Mattress & Carpet Cleaning:</strong> Wet vacuum extraction, fabric shampooing, and dust-mite sanitization. Starting from ₹399.</li>
-              <li><strong>Painter & Wall Care:</strong> Interior accent walls, full flat painting, exterior waterproofing, damp touch-ups. Starting from ₹499.</li>
-              <li><strong>Carpenter Services:</strong> Door locks, modular hinges, furniture assembly, curtain rod and wall drillings. Starting from ₹149.</li>
-              <li><strong>Kitchen Deep Cleaning:</strong> Degreasing chimney filters, refrigerator interior/exterior, stove & sink descaling. Starting from ₹699.</li>
-              <li><strong>Bathroom & Tile Cleaning:</strong> Machine scrubbing, limescale removal, grout brightening, and toilet sanitization. Starting from ₹499.</li>
-              <li><strong>Fan, Floor & Home Care:</strong> High-reach ceiling fan cleaning, microfiber floor buffing. Starting from ₹199.</li>
-              <li><strong>Car & Bike Wash:</strong> Doorstep foam wash, exterior wax, interior vacuuming. Starting from ₹199.</li>
+              <li><strong>Water Tank Cleaning:</strong> 4-stage scientific mechanized process (sludge dewatering, high pressure scrubbing, vacuum extraction, UV antibacterial treatment). 500L to 5000L tanks.</li>
+              <li><strong>Electrician Services:</strong> 53 bookable variants including switchboards, fans, concealed wiring, MCB distribution, inverter setup.</li>
+              <li><strong>Plumber & Sanitary Services:</strong> 18 variants including taps, showers, washbasins, waste pipes, bathroom drainage, grouting.</li>
+              <li><strong>AC Service & Repair:</strong> Split and window AC jet pump foam cleaning, gas leakage check, cooling diagnostics.</li>
+              <li><strong>Sofa, Mattress & Carpet Cleaning:</strong> Wet vacuum extraction, fabric shampooing, and dust-mite sanitization.</li>
+              <li><strong>Painter & Wall Care:</strong> Interior accent walls, full flat painting, exterior waterproofing, damp touch-ups.</li>
+              <li><strong>Carpenter Services:</strong> Door locks, modular hinges, furniture assembly, curtain rod and wall drillings.</li>
+              <li><strong>Kitchen Deep Cleaning:</strong> Degreasing chimney filters, refrigerator interior/exterior, stove & sink descaling.</li>
+              <li><strong>Bathroom & Tile Cleaning:</strong> Machine scrubbing, limescale removal, grout brightening, and toilet sanitization.</li>
+              <li><strong>Fan, Floor & Home Care:</strong> High-reach ceiling fan cleaning, microfiber floor buffing.</li>
+              <li><strong>Car & Bike Wash:</strong> Doorstep foam wash, exterior wax, interior vacuuming.</li>
             </ul>
           </section>
 
@@ -228,10 +219,10 @@
               Service enquiries in <strong>Delhi, Shahjahanpur, Sitapur and Bareilly</strong>. Contact TankmanPro to confirm availability in your PIN code.
             </p>
 
-            <form action="/booking" method="get" toolname="check_serviceability" tooldescription="Check PIN code serviceability and dispatch availability for home services">
+            <form action="/booking-request" method="get" toolname="check_serviceability" tooldescription="Submit a PIN for review before booking">
               <label for="pincode-check">Enter 6-Digit PIN Code:</label>
               <input type="text" id="pincode-check" name="pin" pattern="[0-9]{6}" placeholder="e.g. 242001" required />
-              <button type="submit">Check Availability</button>
+              <button type="submit">Continue to request</button>
             </form>
           </section>
 
@@ -242,7 +233,7 @@
             <h3>Do I need to empty the tank before the technician arrives?</h3>
             <p>No. Our crew brings submersible sludge dewatering pumps to safely pump out residue.</p>
             <h3>What payment methods are supported?</h3>
-            <p>We support online UPI, credit/debit cards via Razorpay, and cash upon service completion.</p>
+            <p>No payment is collected when you submit a request. Confirm price and payment arrangements with the team before booking.</p>
           </section>
         </article>
       </main>
@@ -306,15 +297,10 @@
 
             navigator.modelContext.registerTool({
               name: 'get_contact_info',
-              description: 'Retrieve customer care phone number, WhatsApp link, and support email.',
+              description: 'Get the customer support page and service request form.',
               inputSchema: { type: 'object', properties: {} },
               execute: async function() {
-                return {
-                  phone: '+919648175639',
-                  whatsapp: 'https://wa.me/919648175639',
-                  email: 'support@tankmanpro.com',
-                  hours: '07:00 - 21:00 IST'
-                };
+                return { contactPage: '/contact', requestForm: '/booking-request' };
               }
             });
           } catch (e) {
@@ -324,7 +310,6 @@
       })();
     </script>
 
-    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

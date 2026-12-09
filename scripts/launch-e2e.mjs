@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -171,6 +172,60 @@ try {
   assert.equal(persisted.waitlistEntries.length,1);
   assert.equal(persisted.contactSubmissions.length,1);
   await api('/api/bookings',{body:request,status:503});
+  const form = await api('/booking-request');
+  assert.match(form,/assets\/index-/);
+  const initialOptions = await api('/api/public/service-request-options');
+  assert.deepEqual(initialOptions.cities.map(c=>c.name), ['Delhi','Shahjahanpur','Sitapur','Bareilly']);
+  const excludedByOldConfirmedScope = initialOptions.services.find(s=>s.id===serviceId);
+  assert.ok(excludedByOldConfirmedScope);
+  const forms = initialOptions.cities.map((city,index) => ({
+    idempotencyKey:randomUUID(), cityId:city.id, serviceId:excludedByOldConfirmedScope.id,
+    pinCode:['110005','242223','261001','243001'][index], customerName:'Synthetic Request',
+    phone:'9876500102', consent:true,
+  }));
+  const receipts=[];
+  for (const body of forms) {
+    const result=await api('/api/public/service-requests',{body,status:201});
+    assert.equal(result.request.status,'pending');
+    assert.equal(Object.hasOwn(result.request,'phone'),false);
+    assert.equal(Object.hasOwn(result.request,'price'),false);
+    receipts.push(result.request);
+  }
+  const replay=await api('/api/public/service-requests',{body:forms[0]});
+  assert.equal(replay.request.trackingCode,receipts[0].trackingCode);
+  assert.equal(replay.duplicatePrevented,true);
+  await api('/api/public/service-requests',{body:{...forms[0],customerName:'Changed'},status:409});
+  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),pinCode:'000000'},status:400});
+  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),cityId:'city_kanpur'},status:400});
+  const privateStatus={trackingCode:receipts[0].trackingCode,phone:forms[0].phone};
+  await api('/api/public/service-requests/lookup',{body:{...privateStatus,phone:'9876500103'},status:404});
+  const e2eState=await api('/api/admin/state',{token:adminAfter});
+  assert.equal(e2eState.bookings.length,2);
+  assert.equal(e2eState.serviceRequests.length,4);
+  const adminRequest=e2eState.serviceRequests.find(r=>r.cityId===forms[0].cityId);
+  assert.equal(adminRequest.phone,forms[0].phone);
+  assert.equal(Object.hasOwn(adminRequest,'trackingCode'),false);
+  await api(`/api/admin/service-requests/${adminRequest.id}/status`,{body:{status:'contacted'},status:401});
+  await api(`/api/admin/service-requests/${adminRequest.id}/status`,{body:{status:'contacted'},token:adminAfter});
+  assert.equal((await api('/api/public/service-requests/lookup',{body:privateStatus})).request.status,'contacted');
+  const newCity=(await api('/api/admin/cities',{body:{name:'Synthetic Fifth City',state:'Synthetic state'},token:adminAfter,status:201})).city;
+  const newService=(await api('/api/admin/services',{body:{title:'Synthetic New Service',categoryId:'cat_water_tank',shortDescription:'Temporary test only',basePricePaise:34900},token:adminAfter,status:201})).service;
+  const expanded=await api('/api/public/service-request-options');
+  assert.ok(expanded.cities.some(c=>c.id===newCity.id));
+  assert.ok(expanded.services.some(s=>s.id===newService.id));
+  const newArea=(await api('/api/admin/service-areas',{body:{cityId:newCity.id,pinCode:'411001',zoneLabel:'Fixture zone',active:true},token:adminAfter,status:201}));
+  assert.ok(newArea);
+  assert.equal((await api('/api/public/service-areas?pin=411001')).city.id,newCity.id);
+  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),cityId:newCity.id,serviceId:newService.id,pinCode:'411002'},status:201});
+  await api('/api/admin/cities',{body:{...newCity,active:false},token:adminAfter});
+  assert.ok(!(await api('/api/public/service-request-options')).cities.some(c=>c.id===newCity.id));
+  assert.equal((await api('/api/public/service-areas?pin=411001')).serviceable,false);
+  await stop(); await start(false);
+  assert.equal((await api('/api/public/service-requests/lookup',{body:privateStatus})).request.status,'contacted');
+  const finalAdmin=await signInAdmin();
+  assert.equal((await api('/api/admin/state',{token:finalAdmin})).serviceRequests.length,5);
+  console.log('PASS: all four cities accept unconfirmed requests; private lookup, idempotency, admin transitions, city/service/PIN creation and deactivation, and persistence after restart');
+
   console.log('PASS: customer tracking and cancellation, contact/waitlist and local database durability after restart');
   await stop();
   const damaged='{"bookings":';

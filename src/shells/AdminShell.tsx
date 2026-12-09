@@ -1,3 +1,4 @@
+import type { ServiceRequest, ServiceRequestStatus } from '../types/domain.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
@@ -102,6 +103,7 @@ interface AdminShellProps {
 type AdminSection =
   | 'dashboard'
   | 'bookings'
+  | 'requests'
   | 'services'
   | 'cities-pins'
   | 'vendors'
@@ -165,6 +167,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const activeSection: AdminSection = useMemo(() => {
     const clean = internalPath.replace(/^\/+/, '').split('/')[0];
     if (clean === 'bookings') return 'bookings';
+    if (clean === 'requests') return 'requests';
     if (clean === 'services') return 'services';
     if (clean === 'cities-pins' || clean === 'cities' || clean === 'pins') return 'cities-pins';
     if (clean === 'vendors') return 'vendors';
@@ -184,6 +187,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const [bookingEvents, setBookingEvents] = useState<BookingEvent[]>([]);
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [cmsSettings, setCmsSettings] = useState<CmsSettings | null>(null);
+  const [serviceRequests, setServiceRequests] = useState<Array<Omit<ServiceRequest, 'trackingCode' | 'idempotencyKey'>>>([]);
+  const [updatingRequest, setUpdatingRequest] = useState<string | null>(null);
   const [waitlistEntries, setWaitlistEntries] = useState<WaitlistEntry[]>([]);
   const [isLoadingState, setIsLoadingState] = useState(false);
 
@@ -362,6 +367,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       setCmsSettings(data.cmsSettings || null);
       setCmsDraft(data.cmsSettings || null);
       setWaitlistEntries(data.waitlistEntries || []);
+      setServiceRequests(data.serviceRequests || []);
 
       // Also refresh persistent database metrics
       try {
@@ -1346,6 +1352,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       path: '/dashboard',
       icon: <LayoutDashboard className="w-4 h-4" />,
     },
+    { id: 'requests', label: 'Booking Requests', path: '/requests', icon: <CalendarCheck className="w-4 h-4" />,
+      badge: serviceRequests.filter(request => request.status === 'pending').length },
     {
       id: 'bookings',
       label: 'Bookings & Dispatch',
@@ -1966,6 +1974,50 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           {/* =================================================================
               SECTION 2: BOOKING & DISPATCH MANAGEMENT
               ================================================================= */}
+          {activeSection === 'requests' && (
+            <section className="space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="font-extrabold text-2xl">Booking Requests</h1>
+                  <p className="text-slate-600 text-sm">Verify city and PIN, service scope, partner availability and price before committing to an appointment. No jobs or payments are created by these requests.</p>
+                </div>
+                <button type="button" onClick={() => loadAdminState(adminSession)} className="px-4 py-2 rounded-lg border bg-white font-semibold shrink-0">Refresh</button>
+              </div>
+              {!serviceRequests.length && <div className="bg-white border rounded-xl p-5 text-sm">No booking requests yet.</div>}
+              {serviceRequests.map(request => (
+                <article key={request.id} className="bg-white border rounded-xl p-5 space-y-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <h2 className="font-bold">{request.serviceTitle} · {request.cityName} · PIN {request.pinCode}</h2>
+                    <span className="font-semibold capitalize">{request.status}</span>
+                  </div>
+                  <div>{request.customerName} · <a href={`tel:+91${request.phone}`} className="text-teal-700 underline">{request.phone}</a></div>
+                  <div className="text-slate-600">Requested {new Date(request.createdAtIso).toLocaleString('en-IN')}{request.preferredDate ? ` · Preferred date ${request.preferredDate}` : ''}</div>
+                  {request.details && <p className="whitespace-pre-wrap break-words">{request.details}</p>}
+                  {['pending','contacted'].includes(request.status) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {([request.status === 'pending' ? 'contacted' : 'closed', 'cancelled'] as ServiceRequestStatus[]).map(status => (
+                        <button key={status} type="button" disabled={Boolean(updatingRequest)}
+                          className="border rounded-lg px-3 py-1.5 font-semibold disabled:opacity-50"
+                          onClick={async () => {
+                            setUpdatingRequest(request.id);
+                            try {
+                              const result = await adminFetch(`/api/admin/service-requests/${request.id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+                              setServiceRequests(current => current.map(item => item.id === request.id ? result.request : item));
+                              showToast('success', 'Request status saved.');
+                            } catch (e) {
+                              showToast('error', e instanceof Error ? e.message : 'Could not save the request status.');
+                            } finally { setUpdatingRequest(null); }
+                          }}>
+                          {status === 'contacted' ? 'Mark contacted' : status === 'closed' ? 'Close request' : 'Cancel request'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
+
           {activeSection === 'bookings' && (
             <div className="space-y-6">
               {/* Header with Title and Clear All Button */}
@@ -2605,9 +2657,9 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                         categoryId: categories[0]?.id || 'cat_water_tank',
                         shortDescription: '',
                         fullDescription: '',
-                        imageUrl: '/assets/tankmanpro/water-tank.jpg',
+                        imageUrl: '',
                         durationMinutes: 60,
-                        basePricePaise: 49900,
+                        basePricePaise: undefined,
                         defaultPricingMode: 'city_fixed',
                         supportedCityIds: cities.map((c) => c.id),
                         status: 'published',
@@ -2685,8 +2737,9 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <input
                         type="number"
                         required
-                        min={99}
-                        value={Math.round((editingService.basePricePaise || 49900) / 100)}
+                        min={0.01}
+                        step={0.01}
+                        value={editingService.basePricePaise ? editingService.basePricePaise / 100 : ''}
                         onChange={(e) =>
                           setEditingService({
                             ...editingService,

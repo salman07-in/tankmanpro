@@ -1,3 +1,4 @@
+import { ServiceRequestForm } from '../components/ServiceRequestForm.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   MapPin,
@@ -18,7 +19,7 @@ import {
   Sparkles,
   Instagram,
 } from 'lucide-react';
-import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isPublicCategory, isPublicService } from '../data/launchCities.ts';
+import { LAUNCH_CITIES, isPublicCategory, isPublicService } from '../data/launchCities.ts';
 import {
   DEMO_CATEGORIES as INITIAL_DEMO_CATEGORIES,
   DEMO_SERVICES as INITIAL_DEMO_SERVICES,
@@ -236,7 +237,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       );
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.cities) && data.cities.length > 0) {
+      if (Array.isArray(data.cities)) {
         setLiveCities(data.cities);
       }
       if (Array.isArray(data.serviceAreas)) {
@@ -277,7 +278,16 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       setOnlineBookingEnabled(data.onlineBookingEnabled === true);
     }).catch(() => setOnlineBookingEnabled(false));
     fetch('/api/payments/config').then(r => r.json()).then(data => {
-      setOnlinePaymentsAvailable(data.enabled === true && data.mode === 'live');
+      const enabled = data.enabled === true && data.mode === 'live';
+      if (!enabled) { setOnlinePaymentsAvailable(false); return; }
+      if (typeof (window as any).Razorpay === 'function') { setOnlinePaymentsAvailable(true); return; }
+      if (document.querySelector('[data-tankman-razorpay]')) return;
+      const checkoutScript = document.createElement('script');
+      checkoutScript.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      checkoutScript.dataset.tankmanRazorpay = 'true';
+      checkoutScript.onload = () => setOnlinePaymentsAvailable(typeof (window as any).Razorpay === 'function');
+      checkoutScript.onerror = () => { checkoutScript.remove(); setOnlinePaymentsAvailable(false); };
+      document.head.append(checkoutScript);
     }).catch(() => setOnlinePaymentsAvailable(false));
   }, [internalPath, refreshPublicCatalog]);
 
@@ -604,7 +614,11 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     setCheckoutIdempotencyKey(
       `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
     );
-    onNavigate('/checkout');
+    if (!onlineBookingEnabled || !pinLookup.serviceable || !activeQuote.bookable) {
+      const params = new URLSearchParams({ service: currentService?.id || '', pin: pinLookup.pinCode || pinInput });
+      if (pinLookup.city) params.set('city', pinLookup.city.id);
+      onNavigate(`/booking-request?${params}`);
+    } else onNavigate('/checkout');
   };
 
   // Fetch customer's live bookings for /account and /account/bookings
@@ -911,7 +925,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
         <div className="bg-slate-950 text-slate-200 text-xs px-4 py-2 flex items-center justify-between gap-4">
           <div className="max-w-[1220px] mx-auto flex items-center justify-between w-full gap-4">
             <p className="truncate">
-              TankmanPro Home Services · {LAUNCH_CITY_NAMES}
+              TankmanPro Home Services · {DEMO_CITIES.map(city => city.name).join(' · ')}
             </p>
             <button
               type="button"
@@ -1012,6 +1026,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
             >
               Account
             </a>
+            <a href="/booking-request" className="text-teal-700 font-bold whitespace-nowrap">Book a service</a>
           </nav>
 
           {/* Zone 3: Urban Company Location Pill Selector & Instagram */}
@@ -1060,6 +1075,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               { href: '/', label: 'Home' },
               { href: '/services', label: 'Services Catalog' },
               { href: '/service-areas', label: 'Service Areas & PIN Coverage' },
+              { href: '/booking-request', label: 'Book a service' },
               { href: '/how-it-works', label: 'How It Works' },
               { href: '/help', label: 'Help & FAQs' },
               { href: '/contact', label: 'Contact Support' },
@@ -1498,7 +1514,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   }}
                   className="px-5 py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer"
                 >
-                  Proceed to Slot &amp; Checkout
+                  {onlineBookingEnabled && pinLookup.serviceable && activeQuote.bookable ? 'Proceed to checkout' : 'Request this service'}
                 </button>
               </div>
             </div>
@@ -1644,9 +1660,10 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                                 <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                                 <div>
                                   <div className="font-bold">
-                                    Not available in PIN {pinLookup.pinCode || pinInput} yet
+                                    Request a service for your PIN
                                   </div>
-                                  <div className="text-slate-700 mt-0.5">{pinLookup.message}</div>
+                                  <div className="text-slate-700 mt-0.5">Send your PIN and service to our team for confirmation.</div>
+                                  <a className="text-teal-800 font-bold underline" href={`/booking-request?pin=${encodeURIComponent(pinLookup.pinCode || pinInput)}`}>Send a booking request</a>
                                 </div>
                               </div>
 
@@ -2753,7 +2770,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                       }}
                       className="w-full py-3 px-4 bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
                     >
-                      Proceed to Slot &amp; Checkout ({formatPaiseToInr(activeQuote.finalTotalPaise)})
+                      {onlineBookingEnabled ? `Proceed to checkout (${formatPaiseToInr(activeQuote.finalTotalPaise)})` : 'Request this service'}
                     </button>
                   </>
                 ) : (
@@ -2761,10 +2778,10 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     <div className="font-semibold">{activeQuote.reason}</div>
                     <button
                       type="button"
-                      onClick={() => setIsLocationModalOpen(true)}
+                      onClick={startFreshCheckout}
                       className="w-full py-2.5 px-4 bg-slate-900 text-white font-semibold rounded-lg cursor-pointer"
                     >
-                      Select Covered PIN Code
+                      Request this service
                     </button>
                   </div>
                 )}
@@ -2774,7 +2791,11 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
         )}
 
         {/* ======================== 4. CHECKOUT (`/checkout`) — PHASE 3 8-STEP WORKFLOW ======================== */}
-        {internalPath === '/checkout' && (
+        {(internalPath === '/booking-request' || internalPath === '/booking' ||
+          (internalPath === '/checkout' && (!onlineBookingEnabled || !pinLookup.serviceable || !activeQuote.bookable) && !confirmedBookingResult)) && (
+          <ServiceRequestForm defaultServiceId={internalPath === '/checkout' ? currentService?.id : undefined} defaultPin={pinLookup.pinCode || pinInput} />
+        )}
+        {internalPath === '/checkout' && ((onlineBookingEnabled && pinLookup.serviceable && activeQuote.bookable) || confirmedBookingResult) && (
           <div className="max-w-[1140px] mx-auto px-4 sm:px-6 py-10">
             <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
               <div className="space-y-1.5">
@@ -3578,8 +3599,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 Serviceable Cities &amp; 6-Digit PIN Codes
               </h1>
               <p className="text-sm text-slate-600 mt-2 max-w-2xl">
-                TankmanPro validates coverage at the 6-digit Indian PIN code level. Select any
-                active PIN below to browse services and effective prices for that area.
+                Request any published service for a six-digit PIN in these cities. Our team verifies the PIN, availability and price before confirming.
               </p>
             </div>
 
@@ -3594,9 +3614,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     <div>
                       <div className="text-xs text-slate-500">{city.state}</div>
                       <h2 className="text-xl font-bold text-slate-900">{city.name}</h2>
-                      {areas.length === 0 && (
-                        <a className="text-sm text-teal-700 underline" href={`https://wa.me/919648175639?text=${encodeURIComponent(`Hi TankmanPro, can you confirm service for my PIN code in ${city.name}?`)}`}>Check your PIN on WhatsApp</a>
-                      )}
+                      <a className="text-sm text-teal-700 underline" href={`/booking-request?city=${encodeURIComponent(city.id)}`}>Request a service in {city.name}</a>
                     </div>
 
                     <div className="divide-y divide-slate-200">
@@ -4580,7 +4598,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 <span>Follow @tankmanpro.in</span>
               </a>
               <span>·</span>
-              <div>{LAUNCH_CITY_NAMES}</div>
+              <div>{DEMO_CITIES.map(city => city.name).join(' · ')}</div>
             </div>
           </div>
         </div>
