@@ -4,14 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services</title>
-    <meta name="description" content="Explore water tank cleaning and home services in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact TankmanPro for PIN-level availability and pricing." />
+    <meta name="description" content="Explore water tank cleaning and home services in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact TankmanPro for city-wise availability and pricing." />
     <link rel="canonical" href="https://wheat-wallaby-789247.hostingersite.com/" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM Summary" />
     <link rel="alternate" type="text/markdown" href="/api/markdown" title="Markdown Content" />
     <link rel="service-desc" type="application/json" href="/.well-known/mcp/server-card.json" title="MCP Server Card" />
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" title="Sitemap" />
     <meta property="og:title" content="TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services" />
-    <meta property="og:description" content="Explore water tank cleaning and home services in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact TankmanPro for PIN-level availability and pricing." />
+    <meta property="og:description" content="Explore water tank cleaning and home services in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact TankmanPro for city-wise availability and pricing." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://wheat-wallaby-789247.hostingersite.com/" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -143,7 +143,7 @@
           "name": "What locations does TankmanPro service?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Contact TankmanPro to check service availability for your PIN in Delhi, Shahjahanpur, Sitapur and Bareilly."
+            "text": "Contact TankmanPro to check service availability in Delhi, Shahjahanpur, Sitapur and Bareilly."
           }
         },
         {
@@ -151,7 +151,7 @@
           "name": "How can I book or contact customer support?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Submit a service request on /booking-request. The team will verify the PIN, availability and pricing before booking."
+            "text": "Submit a service request on /booking-request. The team will verify city availability and pricing before booking."
           }
         }
       ]
@@ -178,12 +178,12 @@
         <article>
           <h1>TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services</h1>
           <p>
-            TankmanPro offers water tank cleaning and home service enquiries in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact us for your PIN-level availability.
+            TankmanPro offers water tank cleaning and home service enquiries in Delhi, Shahjahanpur, Sitapur and Bareilly. Contact us for your city-wise availability.
           </p>
 
           <section aria-labelledby="contact-heading">
             <h2 id="contact-heading">Booking requests and support</h2>
-            <p><a href="/booking-request">Request a home service</a> or <a href="/contact">contact TankmanPro</a>. Our team verifies your PIN, availability and price before confirming. No payment is collected with a request.</p>
+            <p><a href="/booking-request">Request a home service</a> or <a href="/contact">contact TankmanPro</a>. Our team checks your city, availability and price before confirming. No payment is collected with a request.</p>
           </section>
 
           <section aria-labelledby="services-heading">
@@ -216,14 +216,10 @@
           <section aria-labelledby="coverage-heading">
             <h2 id="coverage-heading">Service Coverage Areas</h2>
             <p>
-              Service enquiries in <strong>Delhi, Shahjahanpur, Sitapur and Bareilly</strong>. Contact TankmanPro to confirm availability in your PIN code.
+              Service enquiries in <strong>Delhi, Shahjahanpur, Sitapur and Bareilly</strong>. Contact TankmanPro to confirm availability in your selected city.
             </p>
 
-            <form action="/booking-request" method="get" toolname="check_serviceability" tooldescription="Submit a PIN for review before booking">
-              <label for="pincode-check">Enter 6-Digit PIN Code:</label>
-              <input type="text" id="pincode-check" name="pin" pattern="[0-9]{6}" placeholder="e.g. 242001" required />
-              <button type="submit">Continue to request</button>
-            </form>
+            <p><a href="/booking-request">Choose a city and request a service</a></p>
           </section>
 
           <section aria-labelledby="faq-heading">
@@ -281,16 +277,14 @@
 
             navigator.modelContext.registerTool({
               name: 'check_serviceability',
-              description: 'Check if a 6-digit Indian PIN code is covered for TankmanPro services.',
+              description: 'List active cities available for service requests.',
               inputSchema: {
                 type: 'object',
                 properties: {
-                  pincode: { type: 'string', description: '6-digit Indian postal code' }
-                },
-                required: ['pincode']
+                }
               },
-              execute: async function({ pincode }) {
-                const res = await fetch('/api/public/lookup-pin?pin=' + encodeURIComponent(pincode));
+              execute: async function() {
+                const res = await fetch('/api/public/cities');
                 return await res.json();
               }
             });

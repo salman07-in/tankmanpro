@@ -100,9 +100,9 @@ const date=new Date(Date.now()+3*864e5).toISOString().slice(0,10);
 const later=new Date(Date.now()+4*864e5).toISOString().slice(0,10);
 const phone='9876500101';
 const request = {
-  idempotencyKey:'isolated-order-a', customerName:'Synthetic Launch Test',
+  idempotencyKey:randomUUID(), customerName:'Synthetic Launch Test',
   customerPhone:phone, addressLine:'99 Test Street, No Delivery',
-  pinCode:pin, serviceId, variantId, scheduledDate:date, timeWindow,
+  cityId:'city_delhi', serviceId, variantId, scheduledDate:date, timeWindow,
   tankCapacityLitres:'500L', unitCount:1, paymentMethod:'pay_after_service',
 };
 try {
@@ -120,25 +120,20 @@ try {
   assert.equal(initial.serviceAreas.length,0);
   assert.equal(initial.vendors.length,0);
   assert.equal(initial.coupons.length,0);
-  await api('/api/bookings',{body:request,status:400});
+  await api('/api/bookings',{body:{...request,cityId:'unknown_city'},status:400});
   assert.equal((await api('/api/payments/config')).mode,'disabled');
   await api('/api/bookings',{body:{...request,paymentMethod:'razorpay_online'},status:503});
   await api('/api/payments/razorpay/webhook',{body:{},status:503});
   await api('/api/admin/payments/razorpay/refund',{body:{},status:401});
   await api('/api/admin/payments/razorpay/refund',{token:admin,body:{},status:503});
-  console.log('PASS: unauthenticated roles rejected; clean catalogue; uncovered PIN rejection; prepaid unavailable');
+  console.log('PASS: unauthenticated roles rejected; clean catalogue; unknown city rejection; prepaid unavailable');
 
-  const area=await api('/api/admin/service-areas',{token:admin,status:201,body:{
-    cityId:'city_delhi',pinCode:pin,zoneLabel:'Local test only',
-    supportedServiceIds:[serviceId],active:true,
-  }});
-  assert.equal(area.serviceArea?.pinCode || area.area?.pinCode,pin);
   const vendors=[];
   for(const [number,password] of [[1,vpass],[2,vpassextra]]) {
     const r=await api('/api/admin/vendors',{token:admin,status:201,body:{
       displayName:`Synthetic Vendor ${number}`,phone:`987650020${number}`,email:`vendor${number}@example.invalid`,
       password,status:'active',isAvailable:true,supportedCityIds:['city_delhi'],
-      supportedAreaPins:[pin],supportedServiceIds:[serviceId],workingDays:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],maxActiveJobs:5,
+      supportedServiceIds:[serviceId],workingDays:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],maxActiveJobs:5,
     }});
     assert.ok(!Object.hasOwn(r.vendor,'password') && !Object.hasOwn(r.vendor,'passwordHash'));
     vendors.push(r.vendor);
@@ -150,12 +145,22 @@ try {
     logins.push(result.token);
   }
   await api('/api/admin/state',{token:logins[0],status:401});
-  const coverage=await api('/api/public/service-areas?pin='+pin);
-  assert.equal(coverage.serviceable,true);
+  assert.equal((await api('/api/public/catalog?cityId=city_delhi')).cityResolution.city.id,'city_delhi');
+  assert.equal((await api('/api/public/catalog?cityId=city_delhi')).serviceAreas.length,0);
   assert.equal((await api('/api/config/status')).onlineBookingEnabled,true);
-  const slots=await api('/api/bookings/slots?'+new URLSearchParams({pinCode:pin,serviceId,variantId,scheduledDate:date,selectedVendorUid:vendors[0].uid}));
+  const slots=await api('/api/bookings/slots?'+new URLSearchParams({cityId:'city_delhi',serviceId,variantId,scheduledDate:date,selectedVendorUid:vendors[0].uid}));
   assert.ok(slots.slots.length && slots.serviceable);
-  const quote=await api('/api/pricing/quote',{body:{pinCode:pin,serviceId,variantId,selectedVendorUid:vendors[0].uid}});
+  const quote=await api('/api/pricing/quote',{body:{cityId:'city_delhi',serviceId,variantId,selectedVendorUid:vendors[0].uid}});
+  const rival=(await api('/api/admin/vendors',{token:admin,status:201,body:{
+    displayName:'Other-city synthetic partner',phone:'9876500998',email:'other-city@example.invalid',
+    password:'local-fixture-cross-city-2026', status:'active',isAvailable:true,
+    supportedCityIds:['city_bareilly'],supportedServiceIds:[serviceId],
+  }})).vendor;
+  const badQuote=await api('/api/pricing/quote',{body:{cityId:'city_delhi',serviceId,variantId,selectedVendorUid:rival.uid}});
+  assert.equal(badQuote.bookable,false);
+  const wrongSlots=await api('/api/bookings/slots?'+new URLSearchParams({cityId:'city_delhi',serviceId,variantId,scheduledDate:date,selectedVendorUid:rival.uid}));
+  assert.ok(wrongSlots.slots.every(slot=>!slot.available));
+  await api('/api/pricing/quote',{body:{pinCode:pin,serviceId,variantId},status:400});
   assert.equal(quote.bookable,true);
   assert.ok(quote.finalTotalPaise>0);
   console.log('PASS: admin setup, partner sign-in, role isolation, coverage, slots and server quote');
@@ -163,6 +168,8 @@ try {
   const bookingResult=await api('/api/bookings',{body:{...request,selectedVendorUid:vendors[0].uid},status:201});
   const booking=bookingResult.booking;
   assert.ok(booking.id && booking.bookingCode && booking.customerAccessCode);
+  assert.equal(booking.cityId,'city_delhi');
+  assert.equal(Object.hasOwn(booking,'pinCode'),false);
   assert.equal(booking.paymentMethod,'pay_after_service');
   assert.equal(JSON.stringify(bookingResult.dispatchDecision).includes('passwordHash'),false);
   assert.equal(booking.priceSnapshot.finalTotalPaise,quote.finalTotalPaise);
@@ -172,7 +179,9 @@ try {
     await api(`/api/admin/bookings/${booking.id}/assign`,{body:{vendorUid:vendors[0].uid},token:admin});
   }
   const assignedIndex=booking.assignedVendorUid === vendors[1].uid ? 1 : 0;
+  await api(`/api/admin/bookings/${booking.id}/assign`,{token:admin,body:{vendorUid:rival.uid},status:400});
   const state=await api('/api/vendor/state',{token:logins[assignedIndex]});
+  assert.equal(Object.hasOwn(state.vendor,'supportedAreaPins'),false);
   const item=state.bookings.find(b=>b.id===booking.id);
   assert.ok(item && item.piiRevealed===false && item.customerPhone!==phone && !item.customerAccessCode && !item.customerUid);
   assert.equal(state.bookingEvents?.some(e => e.bookingId === booking.id),false);
@@ -195,7 +204,7 @@ try {
   assert.equal(duplicateReceipt.booking.servicePaymentReceipt.reference,receiptRecord.servicePaymentReceipt.reference);
   console.log('PASS: pay-after-service checkout, idempotency, restricted vendor visibility and job completion');
 
-  const next=(await api('/api/bookings',{body:{...request,idempotencyKey:'isolated-order-b',scheduledDate:later,selectedVendorUid:vendors[0].uid},status:201})).booking;
+  const next=(await api('/api/bookings',{body:{...request,idempotencyKey:randomUUID(),scheduledDate:later,selectedVendorUid:vendors[0].uid},status:201})).booking;
   await api('/api/customer/bookings',{status:405});
   assert.equal((await api('/api/customer/bookings/lookup',{body:{phone}})).bookings.length,0);
   assert.equal((await api('/api/customer/bookings/lookup',{body:{phone,bookingCode:next.customerAccessCode || next.bookingCode}})).bookings[0]?.booking?.id,next.id);
@@ -221,9 +230,10 @@ try {
   await api('/api/customer/session',{body:{firebaseIdToken:'invalid'},status:401});
   const accounts=await Promise.all(syntheticTokens.map(firebaseIdToken=>api('/api/customer/session',{body:{firebaseIdToken}})));
   const saved=(await api('/api/customer/profile/addresses',{token:accounts[0].token,status:201,body:{
-    label:'Fixture home', cityId:'city_delhi', pinCode:pin, addressLine:'42 Local Test Street',
+    label:'Fixture home', cityId:'city_delhi', addressLine:'42 Local Test Street',
   }})).addresses[0];
   assert.ok(saved.id);
+  assert.equal(Object.hasOwn(saved,'pinCode'),false);
   assert.equal((await api('/api/customer/profile',{token:accounts[1].token})).addresses.length,0);
   await api(`/api/customer/profile/addresses/${saved.id}`,{token:accounts[1].token,method:'DELETE',status:404});
   await api('/api/customer/profile/addresses',{token:accounts[1].token,body:{...saved,label:'Wrong owner'},status:404});
@@ -239,7 +249,7 @@ try {
   assert.ok(excludedByOldConfirmedScope);
   const forms = initialOptions.cities.map((city,index) => ({
     idempotencyKey:randomUUID(), cityId:city.id, serviceId:excludedByOldConfirmedScope.id,
-    pinCode:['110001','242223','261001','243001'][index], customerName:'Synthetic Request',
+    customerName:'Synthetic Request',
     phone:'9876500102', consent:true, variantId,
   }));
   const receipts=[];
@@ -248,13 +258,13 @@ try {
     assert.equal(result.request.status,'pending');
     assert.equal(Object.hasOwn(result.request,'phone'),false);
     assert.equal(Object.hasOwn(result.request,'price'),false);
+    assert.equal(Object.hasOwn(result.request,'pinCode'),false);
     receipts.push(result.request);
   }
   const replay=await api('/api/public/service-requests',{body:forms[0]});
   assert.equal(replay.request.trackingCode,receipts[0].trackingCode);
   assert.equal(replay.duplicatePrevented,true);
   await api('/api/public/service-requests',{body:{...forms[0],customerName:'Changed'},status:409});
-  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),pinCode:'000000'},status:400});
   await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),cityId:'city_kanpur'},status:400});
   const privateStatus={trackingCode:receipts[0].trackingCode,phone:forms[0].phone};
   await api('/api/public/service-requests/lookup',{body:{...privateStatus,phone:'9876500103'},status:404});
@@ -272,16 +282,16 @@ try {
   const expanded=await api('/api/public/service-request-options');
   assert.ok(expanded.cities.some(c=>c.id===newCity.id));
   assert.ok(expanded.services.some(s=>s.id===newService.id));
-  const newArea=(await api('/api/admin/service-areas',{body:{cityId:newCity.id,pinCode:'411001',zoneLabel:'Fixture zone',active:true},token:adminAfter,status:201}));
-  assert.ok(newArea);
-  assert.equal((await api('/api/public/service-areas?pin=411001')).city.id,newCity.id);
-  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),cityId:newCity.id,serviceId:newService.id,variantId:newService.variants[0].id,pinCode:'411002'},status:201});
+  await api('/api/public/service-requests',{body:{...forms[0],idempotencyKey:randomUUID(),cityId:newCity.id,serviceId:newService.id,variantId:newService.variants[0].id},status:201});
+  assert.ok((await api('/api/public/cities')).cities.some(city=>city.id===newCity.id));
   await api('/api/admin/cities',{body:{...newCity,active:false},token:adminAfter});
   assert.ok(!(await api('/api/public/service-request-options')).cities.some(c=>c.id===newCity.id));
-  assert.equal((await api('/api/public/service-areas?pin=411001')).serviceable,false);
+  assert.ok(!(await api('/api/public/cities')).cities.some(city=>city.id===newCity.id));
+  await api(`/api/admin/cities/${newCity.id}`,{token:adminAfter,method:'DELETE',status:409});
   const schedule={vendorUid:vendors[0].uid,variantId,addressLine:'30 Isolated Booking Road',
     scheduledDate:new Date(Date.now()+7*864e5).toISOString().slice(0,10),timeWindow,
     approvedAmountPaise:quote.finalTotalPaise,customerApproved:true,unitCount:1,tankCapacityLitres:'500 litres'};
+  await api(`/api/admin/service-requests/${adminRequest.id}/schedule`,{token:adminAfter,body:{...schedule,vendorUid:rival.uid},status:409});
   await api(`/api/admin/service-requests/${adminRequest.id}/schedule`,{token:adminAfter,body:{...schedule,approvedAmountPaise:1},status:409});
   const scheduled=await api(`/api/admin/service-requests/${adminRequest.id}/schedule`,{token:adminAfter,body:schedule,status:201});
   assert.equal(scheduled.request.status,'scheduled');
@@ -302,10 +312,25 @@ try {
   await api(`/api/customer/profile/addresses/${saved.id}`,{token:returning.token,method:'DELETE'});
   assert.equal((await api('/api/customer/profile',{token:returning.token})).addresses.length,0);
   console.log('PASS: exact-price staff scheduling, fresh appointment tracking, recorded receipt and saved addresses durable after restart');
-  console.log('PASS: all four cities accept unconfirmed requests; private lookup, idempotency, admin transitions, city/service/PIN creation and deactivation, and persistence after restart');
+  console.log('PASS: all four cities accept unconfirmed requests; private lookup, idempotency, admin transitions, city/service creation and deactivation, and persistence after restart');
 
   console.log('PASS: customer tracking and cancellation, contact/waitlist and local database durability after restart');
   await stop();
+  // Preserve historical records; their assigned partner still sees the job via city-only UI without its old postal field.
+  const previous=JSON.parse(await readFile(dbfile,'utf8'));
+  const legacy={...previous.bookings.find(b=>b.id===booking.id),id:'local-legacy-city-booking',pinCode:pin};
+  legacy.quoteSnapshot={...legacy.quoteSnapshot,pinCode:pin};
+  previous.bookings.push(legacy);
+  await writeFile(dbfile,JSON.stringify(previous));
+  await start(false,true);
+  const legacyVendor=await api('/api/vendor/session',{body:{emailOrCode:vendors[assignedIndex].email,password:assignedIndex===0?vpass:vpassextra}});
+  const vendorLegacy=(await api('/api/vendor/state',{token:legacyVendor.token})).bookings.find(b=>b.id===legacy.id);
+  assert.ok(vendorLegacy);
+  assert.equal(Object.hasOwn(vendorLegacy,'pinCode'),false);
+  assert.equal(Object.hasOwn(vendorLegacy.quoteSnapshot,'pinCode'),false);
+  assert.equal(JSON.parse(await readFile(dbfile,'utf8')).bookings.find(b=>b.id===legacy.id).pinCode,pin);
+  await stop();
+  console.log('PASS: preserved historical postal data, but vendor and new city booking flows do not expose it');
   const damaged='{"bookings":';
   await writeFile(dbfile,damaged);
   const bad=spawn(process.execPath,['server.js'],{env:envFor(false),stdio:'ignore'});

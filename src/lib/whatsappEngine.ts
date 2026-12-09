@@ -149,7 +149,7 @@ Aapke Partner account par naya job assign kiya gaya hai:
 
 📋 *Booking Number:* ${booking.bookingNumber}
 🛠 *Service:* ${booking.serviceTitle} (${booking.variantName})
-📍 *Area PIN:* PIN ${booking.pinCode} · ${booking.cityName}
+📍 *Service city:* ${booking.cityName}
 📅 *Date & Slot:* ${booking.preferredDate} (${booking.preferredSlot})
 Customer contact and address are available in the Partner Portal after accepting the job.
 💰 *Order Value:* ${totalAmount} (${booking.paymentStatus === 'paid' ? 'PREPAID' : 'COLLECT COD'})

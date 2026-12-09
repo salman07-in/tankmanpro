@@ -767,7 +767,8 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
   );
   assert.ok(vendorDispatchMsg.includes('NEW JOB DISPATCH'));
   assert.ok(vendorDispatchMsg.includes('TMP-2026-1001'));
-  assert.ok(vendorDispatchMsg.includes('208001'));
+  assert.ok(vendorDispatchMsg.includes(sampleBooking.cityName));
+  assert.ok(!vendorDispatchMsg.includes('208001'));
 
   // 5. Technician En-Route Template
   const enRouteMsg = buildVendorToCustomerEnRouteWhatsApp(sampleBooking, {
@@ -802,7 +803,7 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
   assert.ok(llms.startsWith('# TankmanPro'), 'llms.txt must have top-level # heading');
   assert.ok(llms.includes('> '), 'llms.txt must have summary quote');
   assert.ok(llms.includes('[Services Catalog](https://wheat-wallaby-789247.hostingersite.com/services)'));
-  assert.ok(llms.includes('+91 96481 75639'));
+  assert.ok(llms.includes('/booking-request'));
 
   // 4. MCP Server Card
   const serverCard = JSON.parse(fs.readFileSync(path.resolve('public/.well-known/mcp/server-card.json'), 'utf8'));
@@ -819,6 +820,7 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
   assert.ok(indexHtml.includes('"sameAs"'), 'Missing sameAs external profiles');
   assert.ok(indexHtml.includes('https://instagram.com/tankmanpro'));
   assert.ok(indexHtml.includes('href="/booking-request"'));
+  assert.doesNotMatch(indexHtml, /PIN code|PIN-level|name="pin"/i);
   assert.doesNotMatch(indexHtml, /paymentAccepted|Razorpay|wa\.me|mailto:/i, 'Static metadata must not imply active checkout or publish direct contact details');
   assert.ok(indexHtml.includes('href="/about"'), 'Missing about link');
   assert.ok(indexHtml.includes('href="/contact"'), 'Missing contact link');

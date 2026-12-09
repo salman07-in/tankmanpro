@@ -32,7 +32,7 @@ import {
   DB_FILE_PATH,
   type PlatformDatabase,
 } from './src/lib/databaseEngine.ts';
-import { isValidIndianPin, lookupPinCoverage } from './src/lib/portalRouting.ts';
+import { isValidIndianPin, lookupCityCoverage, lookupPinCoverage } from './src/lib/portalRouting.ts';
 import {
   calculateAuthoritativeQuote,
   evaluateCouponDiscount,
@@ -56,6 +56,7 @@ import {
 import {
   createCustomerBookingTransaction,
   evaluateSlotsForDate,
+  evaluateVendorsForSlotAndService,
   type CreateCustomerBookingInput,
 } from './src/lib/bookingEngine.ts';
 import {
@@ -158,6 +159,10 @@ function getCurrentDatabaseSnapshot(): PlatformDatabase {
 function syncLiveDatabase() {
   if (!savePlatformDatabase(getCurrentDatabaseSnapshot())) throw new Error('The database could not be written.');
 }
+const vendorMayManageBooking = (vendor: Vendor, booking: Booking) =>
+  booking.assignedVendorUid === vendor.uid && (Boolean(booking.pinCode) ||
+    (vendor.supportedCityIds.includes(booking.cityId) && vendor.supportedServiceIds.includes(booking.serviceId)));
+const vendorPortalView = ({ password, passwordHash, supportedAreaPins, ...vendor }: Vendor) => vendor;
 const withoutVendorCredentials = ({ password, passwordHash, ...vendor }: Vendor) => vendor;
 const publicCities = () => liveCities.filter(city => city.active && !city.isDemo);
 const publicCityNames = () => publicCities().map(city => city.name).join(' · ');
@@ -167,10 +172,14 @@ const publicCoverage = () => {
 };
 const requestPublicView = (request: ServiceRequest) => ({
   trackingCode: request.trackingCode, appointmentLookupCode: request.bookingId ? liveBookings.find(item => item.id === request.bookingId)?.customerAccessCode : undefined, packageName: request.packageName, addonNames: request.addonNames, serviceTitle: request.serviceTitle, cityName: request.cityName,
-  pinCode: request.pinCode, preferredDate: request.preferredDate, status: request.status,
+  preferredDate: request.preferredDate, status: request.status,
   createdAtIso: request.createdAtIso, updatedAtIso: request.updatedAtIso,
 });
-const requestAdminView = ({ trackingCode, idempotencyKey, ...request }: ServiceRequest) => request;
+const requestAdminView = ({ trackingCode, idempotencyKey, pinCode, ...request }: ServiceRequest) => request;
+const cityBookingView = ({ pinCode, quoteSnapshot, ...booking }: Booking): Booking => {
+  const { pinCode: historicalPin, ...quote } = quoteSnapshot;
+  return { ...booking, quoteSnapshot: quote };
+};
 const publicPartners = () => liveVendors.filter(isRealVendor);
 const publicPrices = () => livePriceOverrides.filter(p => !p.isDemo);
 const publicCoupons = () => liveCoupons.filter(c => !c.isDemo);
@@ -370,7 +379,7 @@ async function startServer() {
       requiredEnvVarsForCustomerPreview: [],
       customerPhoneOtpEnabled: customerOtpEnabled(),
       adminRequestSchedulingEnabled: process.env.ENABLE_ADMIN_REQUEST_SCHEDULING === 'true',
-      onlineBookingEnabled: process.env.ENABLE_ONLINE_BOOKING === 'true' && publicCoverage().length > 0 && publicPartners().some(v => v.status === 'active' && v.isAvailable),
+      onlineBookingEnabled: process.env.ENABLE_ONLINE_BOOKING === 'true' && publicCities().length > 0 && publicPartners().some(v => v.status === 'active' && v.isAvailable),
       message: 'Configuration only; this endpoint does not verify cloud storage or payment capture.',
     });
   });
@@ -424,7 +433,7 @@ async function startServer() {
 
   app.get('/api/customer/profile', (_req, res) => {
     const profile = customerProfiles.find(item => item.uid === res.locals.customer.uid);
-    res.json({ phone: res.locals.customer.phone, addresses: profile?.addresses || [] });
+    res.json({ phone: res.locals.customer.phone, addresses: (profile?.addresses || []).map(({ pinCode, ...address }) => address) });
   });
 
   app.post('/api/customer/profile/addresses', (req, res) => {
@@ -434,17 +443,11 @@ async function startServer() {
     const id = read('id');
     const label = read('label');
     const cityId = read('cityId');
-    const pinCode = read('pinCode');
     const addressLine = read('addressLine');
     const landmark = read('landmark');
     if (!label || label.length > 40 || !publicCities().some(city => city.id === cityId) ||
-        !/^[1-9]\d{5}$/.test(pinCode) || addressLine.length < 5 || addressLine.length > 240 || landmark.length > 100) {
-      res.status(400).json({ error: 'Choose an active city and enter a valid PIN and address.' });
-      return;
-    }
-    const verifiedArea = publicCoverage().find(area => area.pinCode === pinCode);
-    if (verifiedArea && verifiedArea.cityId !== cityId) {
-      res.status(400).json({ error: 'This PIN is registered to another city.' });
+        addressLine.length < 5 || addressLine.length > 240 || landmark.length > 100) {
+      res.status(400).json({ error: 'Choose an active city and enter a valid street address.' });
       return;
     }
     const existing = customerProfiles.find(profile => profile.uid === uid);
@@ -453,7 +456,8 @@ async function startServer() {
       res.status(id ? 404 : 409).json({ error: id ? 'Saved address not found.' : 'You can save up to 10 addresses.' });
       return;
     }
-    const address: CustomerAddress = { id: id || crypto.randomUUID(), label, cityId, pinCode, addressLine,
+    const address: CustomerAddress = { id: id || crypto.randomUUID(), label, cityId, addressLine,
+      ...(id ? { pinCode: previous.find(item => item.id === id)?.pinCode } : {}),
       landmark: landmark || undefined, updatedAtIso: new Date().toISOString() };
     const profile: CustomerProfile = existing || { uid, addresses: [] };
     profile.addresses = [address, ...previous.filter(item => item.id !== id)];
@@ -462,7 +466,7 @@ async function startServer() {
       if (existing) existing.addresses = previous; else customerProfiles.pop();
       res.status(503).json({ error: 'Could not save the address.' }); return;
     }
-    res.status(id ? 200 : 201).json({ addresses: profile.addresses });
+    res.status(id ? 200 : 201).json({ addresses: profile.addresses.map(({ pinCode, ...address }) => address) });
   });
 
   app.delete('/api/customer/profile/addresses/:id', (req, res) => {
@@ -477,7 +481,7 @@ async function startServer() {
       profile.addresses = previous;
       res.status(503).json({ error: 'Could not delete the address.' }); return;
     }
-    res.json({ addresses: profile.addresses });
+    res.json({ addresses: profile.addresses.map(({ pinCode, ...address }) => address) });
   });
 
   // 2. Admin Authentication & Session Endpoint (/api/admin/session)
@@ -543,7 +547,7 @@ async function startServer() {
       vendors: liveVendors,
       priceOverrides: livePriceOverrides,
       coupons: liveCoupons,
-      bookings: liveBookings,
+      bookings: liveBookings.map(cityBookingView),
       bookingEvents: liveBookingEvents,
       notifications: liveNotifications,
       cmsSettings: liveCmsSettings,
@@ -611,23 +615,23 @@ async function startServer() {
     }
     const read = (key: string) => typeof req.body?.[key] === 'string' ? req.body[key].trim() : '';
     const vendor = publicPartners().find(item => item.uid === read('vendorUid'));
-    const area = publicCoverage().find(item => item.cityId === request.cityId && item.pinCode === request.pinCode);
+    const city = publicCities().find(item => item.id === request.cityId);
     const service = liveServices.find(item => item.id === request.serviceId && item.status === 'published' && isPublicService(item));
     const variantId = read('variantId') || request.variantId || '';
     const addressLine = read('addressLine');
-    if (!vendor || !area || !service || !variantId || addressLine.length < 5 || addressLine.length > 240 ||
+    if (!vendor || !city || !service || !variantId || addressLine.length < 5 || addressLine.length > 240 ||
         !Number.isSafeInteger(req.body?.approvedAmountPaise) || req.body.approvedAmountPaise <= 0) {
-      res.status(400).json({ error: 'A verified PIN, assigned partner, real package, full address and approved price are required.' });
+      res.status(400).json({ error: 'An active city, eligible partner, real package, full address and approved price are required.' });
       return;
     }
     const result = createCustomerBookingTransaction({ input: {
       idempotencyKey: `request_${request.id}`, customerName: request.customerName, customerPhone: request.phone,
-      addressLine, pinCode: request.pinCode, serviceId: request.serviceId, variantId,
+      addressLine, cityId: city.id, serviceId: request.serviceId, variantId,
       addonQuantities: Object.fromEntries((request.addonIds || []).map(id => [id, 1])),
       selectedVendorUid: vendor.uid, scheduledDate: read('scheduledDate'), timeWindow: read('timeWindow'),
       customerNotes: request.details, tankCapacityLitres: read('tankCapacityLitres') || undefined,
       unitCount: Number(req.body?.unitCount || 1), paymentMethod: 'pay_after_service',
-    }, cities: publicCities(), serviceAreas: publicCoverage(), services: [service], vendors: [vendor],
+    }, cities: publicCities(), serviceAreas: [], services: [service], vendors: [vendor],
       priceOverrides: publicPrices(), coupons: [], existingBookings: liveBookings, assignmentPolicy: 'auto_score',
       taxRatePercent: liveCmsSettings.defaultTaxRatePercent || 0, allowUnassignedAdminReview: false });
     const booking = result.booking;
@@ -1070,6 +1074,11 @@ async function startServer() {
       res.status(409).json({ error: 'This city has open requests. Deactivate it instead of deleting it.' });
       return;
     }
+    if (liveBookings.some(item => item.cityId === id) || serviceRequests.some(item => item.cityId === id)
+        || liveServiceAreas.some(item => item.cityId === id) || customerProfiles.some(profile => profile.addresses.some(address => address.cityId === id))) {
+      res.status(409).json({ error: 'This city has saved or historical records. Pause it instead of deleting it.' });
+      return;
+    }
     const removedCity = liveCities[cityIdx];
     liveCities.splice(cityIdx, 1);
 
@@ -1092,7 +1101,7 @@ async function startServer() {
     void deleteFromFirestore('cities', id);
     res.json({
       success: true,
-      message: `City "${removedCity.name}" and associated PIN coverage areas deleted successfully.`,
+      message: `City "${removedCity.name}" deleted successfully.`,
       deletedId: id,
     });
   });
@@ -1290,7 +1299,7 @@ async function startServer() {
       return;
     }
 
-    const { password, passwordHash: _unusedPasswordHash, ...vendorUpdates } = payload;
+    const { password, passwordHash: _unusedPasswordHash, supportedAreaPins: _legacyAreas, ...vendorUpdates } = payload;
     if (password && !isStrongNewPortalPassword(password)) {
       res.status(400).json({ error: 'Set an individual password of at least 16 characters (or leave the password blank for Google sign-in).' });
       return;
@@ -1335,7 +1344,7 @@ async function startServer() {
       status: payload.status || 'active',
       isAvailable: payload.isAvailable ?? true,
       supportedCityIds: payload.supportedCityIds || [],
-      supportedAreaPins: payload.supportedAreaPins || [],
+      supportedAreaPins: [],
       supportedServiceIds:
         payload.supportedServiceIds || [],
       workingDays: payload.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
@@ -1501,14 +1510,25 @@ async function startServer() {
       return;
     }
     const oldVendor = liveVendors.find(v => v.uid === booking.assignedVendorUid);
-    const eligibleVendors = findEligibleVendorsForBooking(booking, publicPartners());
+    const service = liveServices.find(item => item.id === booking.serviceId && item.status === 'published');
+    const eligibleVendors = service && publicCities().some(city => city.id === booking.cityId)
+      ? evaluateVendorsForSlotAndService({
+          service, variantId: booking.variantId, cityId: booking.cityId,
+          scheduledDate: booking.scheduledDate || booking.preferredDate,
+          timeWindow: booking.timeWindow || booking.preferredSlot,
+          vendors: findEligibleVendorsForBooking({ ...booking, pinCode: undefined }, publicPartners()),
+          existingBookings: liveBookings.filter(item => item.id !== booking.id),
+          priceOverrides: publicPrices(),
+          expectedUnitPricePaise: (booking.priceSnapshot || booking.quoteSnapshot).baseServicePaise,
+        }).filter(result => result.eligible).map(result => result.vendor)
+      : [];
     let chosenVendor: Vendor | undefined;
 
     if (autoAssign) {
       const eligible = eligibleVendors;
       if (eligible.length === 0) {
         res.status(400).json({
-          error: `No active, available vendor with capacity covers PIN ${booking.pinCode} (${booking.cityName}) for "${booking.serviceTitle}".`,
+          error: `No active, available vendor with capacity covers ${booking.cityName} for "${booking.serviceTitle}".`,
         });
         return;
       }
@@ -1555,7 +1575,7 @@ async function startServer() {
       recipientUid: chosenVendor.uid,
       bookingId: booking.id,
       title: `New Booking Assigned · ${booking.bookingNumber}`,
-      message: `${booking.serviceTitle} (${booking.variantName}) in PIN ${booking.pinCode} for ${booking.preferredDate} (${booking.preferredSlot}).`,
+      message: `${booking.serviceTitle} (${booking.variantName}) in ${booking.cityName} for ${booking.preferredDate} (${booking.preferredSlot}).`,
       type: 'vendor_assigned',
       read: false,
       createdAtIso: nowIso,
@@ -1857,7 +1877,7 @@ async function startServer() {
       return;
     }
     const token = newSessionToken();
-    const { password: _legacy, passwordHash: _hash, ...vendor } = matchedVendor;
+    const vendor = vendorPortalView(matchedVendor);
     const session = { uid: vendor.uid, vendorCode: vendor.vendorCode || vendor.uid,
       email: vendor.email || '', displayName: vendor.displayName, role: 'vendor' as const,
       issuedAtIso: new Date().toISOString() };
@@ -1949,8 +1969,8 @@ async function startServer() {
     const vendor = res.locals.vendor as Vendor;
     const todayDateStr = new Date().toISOString().slice(0, 10);
 
-    // Strictly filter to ONLY bookings assigned to this vendor AND within their supported PIN codes
-    const rawAssignedBookings = filterVendorScopedBookings(liveBookings, vendor.uid, vendor.supportedAreaPins);
+    // Only individually assigned jobs are visible; new jobs also require the assigned city and service.
+    const rawAssignedBookings = liveBookings.filter(booking => vendorMayManageBooking(vendor, booking));
     const sanitizedBookings = rawAssignedBookings
       .map((b) => sanitizeBookingForVendorView(b, vendor.uid))
       .filter((b): b is NonNullable<typeof b> => b !== null);
@@ -1962,9 +1982,6 @@ async function startServer() {
     );
 
     const assignedCities = liveCities.filter((c) => vendor.supportedCityIds.includes(c.id));
-    const assignedServiceAreas = liveServiceAreas.filter((a) =>
-      vendor.supportedAreaPins.includes(a.pinCode)
-    );
     const assignedServices = liveServices.filter((s) =>
       vendor.supportedServiceIds.includes(s.id)
     );
@@ -1982,13 +1999,12 @@ async function startServer() {
     });
 
     res.json({
-      vendor: withoutVendorCredentials(vendor),
+      vendor: vendorPortalView(vendor),
       metrics,
       bookings: sanitizedBookings,
       bookingEvents: scopedEvents,
       notifications: scopedNotifications,
       assignedCities,
-      assignedServiceAreas,
       assignedServices,
       vendorPriceOverrides,
     });
@@ -2012,7 +2028,7 @@ async function startServer() {
     }
 
     // Strict RBAC check: Vendor cannot view or modify another vendor's booking
-    if (booking.assignedVendorUid !== vendor.uid) {
+    if (!vendorMayManageBooking(vendor, booking)) {
       res.status(403).json({
         error: 'Forbidden: You can only update bookings explicitly assigned to your Partner account.',
       });
@@ -2092,7 +2108,7 @@ async function startServer() {
       recipientUid: 'ALL_ADMINS',
       bookingId: booking.id,
       title: `Vendor ${targetStatus.replace(/_/g, ' ').toUpperCase()} · ${booking.bookingNumber}`,
-      message: `${vendor.displayName} (${vendor.vendorCode}) transitioned ${booking.bookingNumber} (${booking.serviceTitle} in PIN ${booking.pinCode}) to ${targetStatus}.${reason ? ` Reason: ${reason}` : ''}`,
+      message: `${vendor.displayName} (${vendor.vendorCode}) transitioned ${booking.bookingNumber} (${booking.serviceTitle} in ${booking.cityName}) to ${targetStatus}.${reason ? ` Reason: ${reason}` : ''}`,
       type: adminNotifType,
       read: false,
       createdAtIso: nowIso,
@@ -2130,7 +2146,7 @@ async function startServer() {
       return;
     }
 
-    if (booking.assignedVendorUid !== vendor.uid) {
+    if (!vendorMayManageBooking(vendor, booking)) {
       res.status(403).json({
         error: 'Forbidden: You can only update bookings assigned to your Partner account.',
       });
@@ -2735,7 +2751,9 @@ async function startServer() {
     res.json({ ok: true, refundIssued: processed, booking });
   });
 
-  // 5. Public PIN Code & Service Area Lookup (Reads live Admin-managed data)
+  app.get('/api/public/cities', (_req, res) => res.json({ cities: publicCities() }));
+
+  // Legacy read-only service-area reference (not used by city-only booking) (Reads live Admin-managed data)
   app.get('/api/public/service-areas', (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
     if (pin) {
@@ -2755,11 +2773,11 @@ async function startServer() {
     });
   });
 
-  // 6. Public Catalog with City/PIN-Resolved Starting Prices
+  // 6. Public Catalog with City-resolved starting prices
   app.get('/api/public/catalog', (req, res) => {
-    const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
-    const pinLookup = pin
-      ? lookupPinCoverage(pin, publicCities(), publicCoverage())
+    const selection = typeof req.query.cityId === 'string' ? req.query.cityId.trim() : '';
+    const pinLookup = selection
+      ? lookupCityCoverage(selection, publicCities())
       : null;
     const activeCityId = pinLookup?.serviceable ? pinLookup.city?.id : undefined;
 
@@ -2785,7 +2803,6 @@ async function startServer() {
               service,
               variantId: primaryVariant.id,
               cityId: activeCityId,
-              pinCode: pinLookup.pinCode,
               vendors: publicPartners(),
               priceOverrides: publicPrices(),
             });
@@ -2828,7 +2845,7 @@ async function startServer() {
         phone: '', // Never expose vendor personal phone on public catalog
         email: undefined,
         supportedCityIds: v.supportedCityIds,
-        supportedAreaPins: v.supportedAreaPins,
+        supportedAreaPins: [],
         supportedServiceIds: v.supportedServiceIds,
         status: v.status,
         isAvailable: v.isAvailable,
@@ -2849,12 +2866,12 @@ async function startServer() {
       categories: publishedCategories,
       services: publishedServices,
       cities: publicCities(),
-      serviceAreas: publicCoverage(),
+      serviceAreas: [],
       vendors: publicVendors,
       priceOverrides: publicPrices().filter((po) => po.active),
       coupons: publicCoupons().filter((c) => c.active),
       cmsSettings: { ...liveCmsSettings, announcementText: publicCityNames() },
-      pinResolution: pinLookup,
+      cityResolution: pinLookup?.city ? { city: pinLookup.city } : null,
       isDemoData: false,
     });
   });
@@ -2862,7 +2879,7 @@ async function startServer() {
   // 7. Public Service Detail & Eligible Vendor Offers
   app.get('/api/public/services/:slug', (req, res) => {
     const slug = req.params.slug;
-    const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
+    const selection = typeof req.query.cityId === 'string' ? req.query.cityId.trim() : '';
     const variantIdParam =
       typeof req.query.variantId === 'string' ? req.query.variantId.trim() : '';
 
@@ -2879,8 +2896,8 @@ async function startServer() {
       service.variants.find((v) => v.id === variantIdParam && v.active) ||
       service.variants.find((v) => v.active)!;
 
-    const pinLookup = pin
-      ? lookupPinCoverage(pin, publicCities(), publicCoverage())
+    const pinLookup = selection
+      ? lookupCityCoverage(selection, publicCities())
       : null;
 
     let pricingMode = service.defaultPricingMode;
@@ -2894,7 +2911,6 @@ async function startServer() {
           service,
           variantId: activeVariant.id,
           cityId: pinLookup.city.id,
-          pinCode: pinLookup.pinCode,
           vendors: publicPartners(),
           priceOverrides: publicPrices(),
         });
@@ -2911,7 +2927,7 @@ async function startServer() {
     res.json({
       service,
       activeVariantId: activeVariant.id,
-      pinResolution: pinLookup,
+      cityResolution: pinLookup?.city ? { city: pinLookup.city } : null,
       pricingMode,
       cityPriceResolution,
       vendorOffers,
@@ -2922,17 +2938,17 @@ async function startServer() {
   // 8. Authoritative Server-Side Quote Calculation
   app.post('/api/pricing/quote', (req, res) => {
     const body = req.body as Partial<QuoteRequestPayload>;
-    if (!body || !body.pinCode || !body.serviceId || !body.variantId) {
+    if (!body || !body.cityId || !body.serviceId || !body.variantId) {
       res.status(400).json({
         bookable: false,
-        reason: 'pinCode, serviceId, and variantId are required to calculate an authoritative quote.',
+        reason: 'cityId, serviceId, and variantId are required to calculate an authoritative quote.',
       });
       return;
     }
 
     const quote = calculateAuthoritativeQuote({
       request: {
-        pinCode: String(body.pinCode),
+        cityId: String(body.cityId),
         serviceId: String(body.serviceId),
         variantId: String(body.variantId),
         addonQuantities: body.addonQuantities || {},
@@ -2940,8 +2956,8 @@ async function startServer() {
         couponCode: body.couponCode ? String(body.couponCode) : undefined,
       },
       cities: publicCities(),
-      serviceAreas: publicCoverage(),
-      services: liveServices.filter(isPublicService),
+      serviceAreas: [],
+      services: liveServices.filter(service => isPublicService(service) && service.status === 'published'),
       vendors: publicPartners(),
       priceOverrides: publicPrices(),
       coupons: publicCoupons(),
@@ -2966,7 +2982,7 @@ async function startServer() {
 
   // 9B. Phase 3 — Real-Time Slot Availability & Conflict Checker
   app.get('/api/bookings/slots', (req, res) => {
-    const pinCode = typeof req.query.pinCode === 'string' ? req.query.pinCode.trim() : '';
+    const cityId = typeof req.query.cityId === 'string' ? req.query.cityId.trim() : '';
     const serviceId = typeof req.query.serviceId === 'string' ? req.query.serviceId.trim() : '';
     const variantId = typeof req.query.variantId === 'string' ? req.query.variantId.trim() : '';
     const scheduledDate =
@@ -2978,11 +2994,10 @@ async function startServer() {
         ? req.query.selectedVendorUid.trim()
         : undefined;
 
-    const pinLookup = lookupPinCoverage(pinCode, publicCities(), publicCoverage());
+    const pinLookup = lookupCityCoverage(cityId, publicCities());
     if (!pinLookup.serviceable || !pinLookup.city) {
       res.json({
         serviceable: false,
-        pinCode,
         scheduledDate,
         slots: [],
         assignmentPolicy: liveCmsSettings.defaultAssignmentPolicy,
@@ -3008,7 +3023,6 @@ async function startServer() {
       service,
       variantId: chosenVariant.id,
       cityId: pinLookup.city.id,
-      pinCode,
       scheduledDate,
       vendors: publicPartners(),
       existingBookings: liveBookings,
@@ -3018,7 +3032,6 @@ async function startServer() {
 
     res.json({
       serviceable: true,
-      pinCode,
       cityId: pinLookup.city.id,
       cityName: pinLookup.city.name,
       scheduledDate,
@@ -3033,7 +3046,15 @@ async function startServer() {
       res.status(503).json({ ok: false, error: 'Online booking is not enabled. Contact TankmanPro to enquire.' });
       return;
     }
-    const input = { ...(req.body || {}), customerUid: undefined } as CreateCustomerBookingInput;
+    const cityId = typeof req.body?.cityId === 'string' ? req.body.cityId.trim() : '';
+    if (!publicCities().some(city => city.id === cityId)) {
+      res.status(400).json({ ok: false, error: 'Select an active service city.' }); return;
+    }
+    if (typeof req.body?.idempotencyKey !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(req.body.idempotencyKey)) {
+      res.status(400).json({ ok:false, error:'Start a new checkout before submitting.' }); return;
+    }
+    const input = { ...(req.body || {}), cityId, pinCode: undefined, customerUid: undefined } as CreateCustomerBookingInput;
     const customer = customerSession(req);
     if (customer && normalizeCustomerPhone(input.customerPhone) === customer.phone) input.customerUid = customer.uid;
     if (input.paymentMethod === 'razorpay_online' && !getLiveRazorpayKeys()) {
@@ -3145,8 +3166,8 @@ async function startServer() {
         : null;
       const events = liveBookingEvents.filter((ev) => ev.bookingId === b.id);
       return {
-        booking: Boolean(b.customerAccessCode) ? b : {
-          ...b, customerName: '', customerPhone: '', customerEmail: undefined, addressLine: 'Contact support for full details',
+        booking: Boolean(b.customerAccessCode) ? cityBookingView(b) : {
+          ...cityBookingView(b), customerName: '', customerPhone: '', customerEmail: undefined, addressLine: 'Contact support for full details',
           landmark: undefined, customerNotes: undefined, customerUid: undefined, servicePaymentReceipt: undefined,
         },
         assignedVendorSummary: assignedVendor
@@ -3231,7 +3252,7 @@ async function startServer() {
       id: `notif_adm_cancel_${Date.now()}`,
       recipientRole: 'admin',
       title: `Customer Cancelled Booking ${booking.bookingCode}`,
-      message: `${booking.customerName} cancelled ${booking.bookingCode} in ${booking.cityName} (${booking.pinCode}). Reason: ${cleanReason}`,
+      message: `${booking.customerName} cancelled ${booking.bookingCode} in ${booking.cityName}. Reason: ${cleanReason}`,
       bookingId: booking.id,
       bookingCode: booking.bookingCode,
       severity: 'warning',
@@ -3285,23 +3306,22 @@ async function startServer() {
     const idempotencyKey = clean(data.idempotencyKey);
     const cityId = clean(data.cityId);
     const serviceId = clean(data.serviceId);
-    const pinCode = clean(data.pinCode);
     const customerName = clean(data.customerName);
     const phone = clean(data.phone);
     const details = clean(data.details);
     const preferredDate = clean(data.preferredDate);
     const day = preferredDate ? new Date(preferredDate + 'T00:00:00Z') : null;
-    if (!/^[a-f0-9-]{36}$/i.test(idempotencyKey) || !/^[1-9]\d{5}$/.test(pinCode)
+    if (!/^[a-f0-9-]{36}$/i.test(idempotencyKey)
         || !/^[6-9]\d{9}$/.test(phone) || customerName.length < 2 || customerName.length > 100
         || details.length > 500 || data.consent !== true
         || (day && (!/^\d{4}-\d{2}-\d{2}$/.test(preferredDate) || !Number.isFinite(day.getTime())
          || day.toISOString().slice(0,10) !== preferredDate || preferredDate < new Date().toISOString().slice(0,10)))) {
-      res.status(400).json({ error: 'Enter a six-digit PIN, your name, a valid mobile number, and consent to a callback.' });
+      res.status(400).json({ error: 'Enter your name, a valid mobile number, and consent to a callback.' });
       return;
     }
     const prior = serviceRequests.find(request => request.idempotencyKey === idempotencyKey);
     if (prior) {
-      if (prior.phone !== phone || prior.cityId !== cityId || prior.pinCode !== pinCode
+      if (prior.phone !== phone || prior.cityId !== cityId
         || prior.serviceId !== serviceId || prior.customerName !== customerName
         || (prior.details || '') !== details || (prior.preferredDate || '') !== preferredDate
         || (prior.variantId || '') !== clean(data.variantId)
@@ -3326,16 +3346,11 @@ async function startServer() {
       res.status(400).json({ error: 'Choose an available package and add-ons for this service.' });
       return;
     }
-    const knownArea = publicCoverage().find(area => area.pinCode === pinCode);
-    if (knownArea && knownArea.cityId !== city.id) {
-      res.status(400).json({ error: 'This PIN is registered to another TankmanPro city. Check the city and PIN.' });
-      return;
-    }
     const now = new Date().toISOString();
     const request: ServiceRequest = {
       id: crypto.randomUUID(), trackingCode: `REQ-${crypto.randomBytes(16).toString('hex').toUpperCase()}`,
       idempotencyKey, cityId, cityName: city.name, serviceId, serviceTitle: service.title,
-      pinCode, customerName, phone, details: details || undefined, preferredDate: preferredDate || undefined,
+      customerName, phone, details: details || undefined, preferredDate: preferredDate || undefined,
       variantId: variant?.id, packageName: variant?.name, addonIds: addons.map(addon => addon.id),
       addonNames: addons.map(addon => addon.name),
       status: 'pending', createdAtIso: now, updatedAtIso: now,
@@ -3470,7 +3485,7 @@ async function startServer() {
 
 ## Service enquiries
 ${publicCityNames()}
-Contact TankmanPro to confirm coverage for your PIN code.
+Contact TankmanPro to confirm service and partner availability in your city.
 
 ## Machine-Readable Resources
 - [llms.txt](https://wheat-wallaby-789247.hostingersite.com/llms.txt): Agent discovery document
@@ -3564,7 +3579,7 @@ Contact TankmanPro to confirm coverage for your PIN code.
         },
         {
           name: 'check_serviceability',
-          description: 'Check if a 6-digit Indian PIN code is covered',
+          description: 'List active cities and check partner availability by city',
         },
         {
           name: 'calculate_quote',

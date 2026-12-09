@@ -23,7 +23,7 @@ export async function customerApi(path: string, options: RequestInit = {}) {
 
 const field = 'block mt-1 w-full border border-slate-300 px-3 py-2 rounded-lg bg-white';
 const btn = 'px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg disabled:opacity-50';
-const blank = { id:'', label:'', cityId:'', pinCode:'', addressLine:'', landmark:'' };
+const blank = { id:'', label:'', cityId:'', addressLine:'', landmark:'' };
 function getPhoneAuth() {
   const app = getApps().find(item => item.name === 'tankman-customer') || initializeApp(firebaseConfig, 'tankman-customer');
   return getAuth(app);
@@ -149,10 +149,10 @@ export function CustomerAccountPanel({ cities, onSignedIn }: { cities: City[]; o
         <div className="grid sm:grid-cols-2 gap-3">
           {addresses.map(item => <article className="p-4 border rounded-xl" key={item.id}>
             <strong>{item.label}</strong>
-            <p>{item.addressLine} · {cities.find(city=>city.id===item.cityId)?.name || 'Previous city'} · PIN {item.pinCode}</p>
+            <p>{item.addressLine} · {cities.find(city=>city.id===item.cityId)?.name || 'Previous city'}</p>
             <div className="flex gap-3 pt-2">
-              <a className="underline" href={`/booking-request?city=${encodeURIComponent(item.cityId)}&pin=${encodeURIComponent(item.pinCode)}`}>Use city and PIN</a>
-              <button type="button" className="underline" disabled={busy} onClick={()=>setAddress({...item,landmark:item.landmark||''})}>Edit</button>
+              <a className="underline" href={`/booking-request?city=${encodeURIComponent(item.cityId)}`}>Use this city</a>
+              <button type="button" className="underline" disabled={busy} onClick={()=>setAddress({id:item.id,label:item.label,cityId:item.cityId,addressLine:item.addressLine,landmark:item.landmark||''})}>Edit</button>
               <button type="button" className="underline" disabled={busy} onClick={()=>removeAddress(item.id)}>Delete</button>
             </div>
           </article>)}
@@ -162,8 +162,6 @@ export function CustomerAccountPanel({ cities, onSignedIn }: { cities: City[]; o
           <label>Label<input className={field} required maxLength={40} value={address.label} onChange={e=>setAddress({...address,label:e.target.value})} placeholder="Home or work" /></label>
           <label>City<select className={field} required value={address.cityId} onChange={e=>setAddress({...address,cityId:e.target.value})}>
             <option value="">Choose a city</option>{cities.map(city=><option key={city.id} value={city.id}>{city.name}</option>)}</select></label>
-          <label>PIN<input className={field} required type="text" inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6}
-            value={address.pinCode} onChange={e=>setAddress({...address,pinCode:e.target.value})} /></label>
           <label>Landmark (optional)<input className={field} maxLength={100} value={address.landmark} onChange={e=>setAddress({...address,landmark:e.target.value})} /></label>
           <label className="sm:col-span-2">Address<input className={field} required minLength={5} maxLength={240} autoComplete="street-address"
             value={address.addressLine} onChange={e=>setAddress({...address,addressLine:e.target.value})} /></label>

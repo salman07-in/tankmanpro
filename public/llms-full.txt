@@ -1,44 +1,14 @@
-# TankmanPro Full Technical & Service Documentation for AI Agents
+# TankmanPro – City-based home services
 
-> Authoritative reference on TankmanPro on-demand home maintenance ecosystem, API routes, pricing engine, deterministic pricing matrices, and MCP tools.
+A request is not a booking or payment. Select an active city and published service; the team verifies a service partner, date and price before confirming an appointment.
 
-## 1. Company Profile
-- Legal Entity: TankmanPro India
-- Brand: TankmanPro
-- Headquarters: Shahjahanpur, Uttar Pradesh 242001, India
-- Phone: +91 96481 75639
-- WhatsApp: https://wa.me/919648175639
-- Email: support@tankmanpro.com
-- Domain: https://wheat-wallaby-789247.hostingersite.com
-- Production Portal: https://tankmanpro.com
+## Public APIs
+- GET /api/public/cities: list active cities.
+- GET /api/public/catalog?cityId=...: published service catalogue and city-specific availability.
+- GET /api/public/service-request-options: city, service, package and add-on options for a request.
+- POST /api/pricing/quote: accepts cityId, serviceId, variantId, addonQuantities and optional selectedVendorUid or couponCode. Returns the server price only when an approved configuration supports the selection.
+- GET /api/bookings/slots?cityId=...: returns availability for the selected city, service, package and date when an eligible partner has capacity.
+- /booking-request: submit a pending request or use the private tracking code to check status.
 
-## 2. Core Service Offerings & Pricing Rules
-Pricing is calculated deterministically in integer Indian Paise (1 INR = 100 paise) following strict precedence:
-1. Vendor Approved Override
-2. City Override (Delhi, Shahjahanpur, Sitapur, Bareilly)
-3. Base Catalog Price
-
-### Master Categories (12 Categories, 110 Bookable Variants):
-1. Water Tank Cleaning (cat_tank_cleaning): 500L, 1000L, 1500L, 2000L, 5000L overhead & underground tanks.
-2. Electrician Services (cat_electrician): 53 variants covering switchboards, ceiling fans, concealed wiring, MCB distribution boards, smart switches, inverters.
-3. Plumber & Sanitary (cat_plumber): 18 variants covering tap replacement, shower installations, washbasin repair, siphon/waste pipe, bathroom drainage, RO water filter connections.
-4. Painter & Wall Care (cat_painter): 1-wall accent, full room, exterior weatherproof coating, waterproof primer coats.
-5. Carpenter Services (cat_carpenter): Lock installation, bed assembly, modular kitchen hinge adjustment, curtain rod drilling.
-6. AC Service & Repair (cat_ac_service): Split AC jet pump service, window AC deep wash, gas leak check, PCB diagnostics.
-7. Sofa, Mattress & Carpet (cat_sofa_mattress): 3-seater, 5-seater sofa foam wash, single/queen/king mattress vacuuming, carpet extraction.
-8. Kitchen Deep Cleaning (cat_kitchen): Chimney degreasing, refrigerator interior/exterior cleaning, modular cabinet scrub.
-9. Bathroom & Tile Cleaning (cat_bathroom): Machine floor buffing, grout descaling, toilet bowl sanitization.
-10. Fan, Floor & Home Care (cat_fan_appliances): High-reach ceiling fan degreasing, balcony floor machine scrubbing.
-11. Car & Bike Wash (cat_vehicle_wash): Hatchback, sedan, SUV doorstep foam wash and interior vacuum.
-
-## 3. Public API Endpoints
-- `GET /api/public/catalog`: Returns categories, services, and base prices
-- `GET /api/public/lookup-pin?pin=XXXXXX`: Returns serviceability status, city, and active vendor count
-- `POST /api/public/calculate-quote`: Accepts `{ serviceId, variantId, pinCode, couponCode, addonIds }` and returns authoritative price in paise
-- `POST /api/public/contact`: Submits customer support / service inquiry
-- `GET /api/mcp`: Lightweight MCP server tool definitions
-- `GET /llms.txt`: Summary of site and services for LLMs
-
-## 4. MCP Server Card
-- Located at: `/.well-known/mcp/server-card.json`
-- Supports WebMCP in-browser tools and server-to-server AI agents.
+## Payment
+Submitting a request collects no money. Staff confirm payment arrangements before an appointment. A pay-after-service receipt is available only after the payment is recorded.

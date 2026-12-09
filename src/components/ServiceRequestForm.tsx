@@ -7,12 +7,12 @@ type Options = {
   cities: Array<{ id: string; name: string; state: string }>;
   services: Array<{ id: string; title: string; packages: { id: string; name: string }[]; addons: { id: string; name: string }[] }>;
 };
-type Receipt = Pick<ServiceRequest, 'trackingCode' | 'cityName' | 'serviceTitle' | 'pinCode' | 'preferredDate' | 'status' | 'packageName' | 'addonNames'> & { appointmentLookupCode?: string };
+type Receipt = Pick<ServiceRequest, 'trackingCode' | 'cityName' | 'serviceTitle' | 'preferredDate' | 'status' | 'packageName' | 'addonNames'> & { appointmentLookupCode?: string };
 const field = 'w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 bg-white';
 const button = 'px-5 py-2.5 rounded-lg font-semibold bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-300';
 const statuses = { pending: 'Pending review', contacted: 'Team contacted you', scheduled: 'Appointment scheduled', closed: 'Request closed', cancelled: 'Request cancelled' };
 
-export function ServiceRequestForm({ defaultServiceId, defaultPin = '' }: { defaultServiceId?: string; defaultPin?: string }) {
+export function ServiceRequestForm({ defaultServiceId, defaultCityId = '' }: { defaultServiceId?: string; defaultCityId?: string }) {
   const params = new URLSearchParams(window.location.search);
   const [options, setOptions] = useState<Options | null>(null);
   const [optionsError, setOptionsError] = useState('');
@@ -59,7 +59,7 @@ export function ServiceRequestForm({ defaultServiceId, defaultPin = '' }: { defa
     if (pending) return;
     const values = new FormData(event.currentTarget);
     const body = { cityId: String(values.get('cityId') || ''), serviceId: String(values.get('serviceId') || ''),
-      pinCode: String(values.get('pinCode') || '').trim(), customerName: String(values.get('customerName') || '').trim(),
+      customerName: String(values.get('customerName') || '').trim(),
       phone: String(values.get('phone') || '').trim(), preferredDate: String(values.get('preferredDate') || ''),
       details: String(values.get('details') || '').trim(), consent: values.get('consent') === 'on', variantId, addonIds };
     const payload = JSON.stringify(body);
@@ -82,16 +82,15 @@ export function ServiceRequestForm({ defaultServiceId, defaultPin = '' }: { defa
     if (!form.current || checkingQuote) return;
     const values = new FormData(form.current);
     const cityId = String(values.get('cityId') || '');
-    const pinCode = String(values.get('pinCode') || '');
-    if (!cityId || !/^[1-9]\d{5}$/.test(pinCode) || !serviceId || !variantId) {
-      setQuoteMessage('Choose a city, PIN, service and package first.');
+    if (!cityId || !serviceId || !variantId) {
+      setQuoteMessage('Choose a city, service and package first.');
       return;
     }
     setCheckingQuote(true); setQuote(null); setQuoteMessage('');
     const version = ++quoteVersion.current;
     try {
       const response = await fetch('/api/pricing/quote', { method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ pinCode, serviceId, variantId, addonQuantities:Object.fromEntries(addonIds.map(id=>[id,1])) }),
+        body:JSON.stringify({ cityId, serviceId, variantId, addonQuantities:Object.fromEntries(addonIds.map(id=>[id,1])) }),
         signal: AbortSignal.timeout(10000) });
       const data = await response.json() as QuoteBreakdown;
       if (version !== quoteVersion.current) return;
@@ -121,12 +120,12 @@ export function ServiceRequestForm({ defaultServiceId, defaultPin = '' }: { defa
     <section className="max-w-[1080px] mx-auto p-4 sm:p-8 space-y-6">
       <div className="space-y-2">
         <h1 className="text-3xl font-extrabold text-slate-950">Request a home service</h1>
-        <p className="text-slate-700 text-sm">Choose your city, PIN and service. Our team will verify the PIN and confirm availability and the price before booking. No payment is taken here.</p>
+        <p className="text-slate-700 text-sm">Choose your city and service. Our team will confirm availability and the price before booking. No payment is taken here.</p>
       </div>
       {error && <p role="alert" className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-900 text-sm">{error}</p>}
       {receipt && <div role="status" className="p-4 rounded-lg border border-teal-200 bg-teal-50 text-slate-900 space-y-1">
         <strong>{statuses[receipt.status]}</strong>
-        <div>{receipt.serviceTitle} · {receipt.cityName} · PIN {receipt.pinCode}</div>
+        <div>{receipt.serviceTitle} · {receipt.cityName}</div>
         <div className="text-sm">Keep this private tracking code: <code className="break-all">{receipt.trackingCode}</code></div>
         {receipt.appointmentLookupCode && <p>Use the private appointment tracking code <code className="break-all">{receipt.appointmentLookupCode}</code> on <a href="/account/bookings" className="underline">My Bookings</a>.</p>}
         {receipt.status === 'pending' && <div className="text-sm">This is a request, not a confirmed appointment.</div>}
@@ -134,11 +133,10 @@ export function ServiceRequestForm({ defaultServiceId, defaultPin = '' }: { defa
       <div className="grid lg:grid-cols-[2fr_1fr] gap-5 items-start">
         {options && options.cities.length && options.services.length ? (
           <form ref={form} onSubmit={handleRequest} className="rounded-xl border border-slate-200 p-5 grid sm:grid-cols-2 gap-4 text-sm">
-            <label>City <select name="cityId" required defaultValue={params.get('city') || ''} onChange={invalidateQuote} className={field}>
+            <label>City <select name="cityId" required defaultValue={params.get('city') || defaultCityId} onChange={invalidateQuote} className={field}>
               <option value="">Select a city</option>
               {options.cities.map(city => <option key={city.id} value={city.id}>{city.name}, {city.state}</option>)}
             </select></label>
-            <label>PIN code <input name="pinCode" required pattern="[1-9][0-9]{5}" inputMode="numeric" maxLength={6} defaultValue={params.get('pin') || defaultPin} onChange={invalidateQuote} autoComplete="postal-code" className={field} /></label>
             <label className="sm:col-span-2">Service <select name="serviceId" required value={serviceId} onChange={event => {
               setServiceId(event.target.value); setVariantId(''); setAddonIds([]); invalidateQuote();
             }} className={field}>

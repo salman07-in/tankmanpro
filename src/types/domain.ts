@@ -308,7 +308,8 @@ export interface PriceResolutionResult {
 }
 
 export interface QuoteRequestPayload {
-  pinCode: string;
+  cityId?: string;
+  pinCode?: string;
   serviceId: string;
   variantId: string;
   addonQuantities: Record<string, number>;
@@ -321,7 +322,7 @@ export interface QuoteBreakdown {
   reason?: string;
   cityId: string;
   cityName: string;
-  pinCode: string;
+  pinCode?: string;
   zoneLabel: string;
   pricingMode: PricingMode;
   pricingSource: 'vendor_override' | 'city_override' | 'base_price' | 'unavailable';
@@ -409,7 +410,7 @@ export interface Booking {
   customerEmail?: string;
   cityId: string;
   cityName: string;
-  pinCode: string;
+  pinCode?: string;
   zoneLabel: string;
   addressLine: string;
   landmark?: string;
@@ -520,7 +521,7 @@ export interface ServiceRequest {
   packageName?: string;
   addonIds?: string[];
   addonNames?: string[];
-  pinCode: string;
+  pinCode?: string;
   customerName: string;
   phone: string;
   preferredDate?: string;
@@ -534,7 +535,7 @@ export interface CustomerAddress {
   id: string;
   label: string;
   cityId: string;
-  pinCode: string;
+  pinCode?: string;
   addressLine: string;
   landmark?: string;
   updatedAtIso: string;

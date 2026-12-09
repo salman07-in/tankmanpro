@@ -7,7 +7,7 @@ In Hostinger, use the existing Node.js app and preserve its persistent data dire
 and environment. Confirm the build runs `npm ci` and `npm run build`, then uses the
 new server.js with `npm start` and `NODE_ENV=production`. Do not replace the database
 or change the existing production credentials. Keep `ENABLE_ONLINE_BOOKING` disabled
-until partner availability, PINs, approved rates, and production persistence are verified.
+until partner availability, cities, approved rates, and production persistence are verified.
 
 The build produces the server and client bundles privately on the hosting service;
 do not upload the bundled server to a public repository. Firestore rules are unchanged
@@ -34,21 +34,20 @@ After deployment:
    ENABLE_CUSTOMER_PHONE_OTP=true on production. The server validates the ID token
    through Identity Platform before issuing a short customer session. No Google or
    Firebase configuration changes are made by this branch.
-2. **Saved locations.** Customers own their saved-address records. A saved city and
-   PIN can prefill a request; full street details are only applied at actual checkout
+2. **Saved locations.** Customers own their saved-address records. A saved city can prefill a request; full street details are only applied at actual checkout
    after the customer selects an address. These records are stored in the private
    authoritative database, not public catalogue or Firebase mirrors. Verify
    the database volume, backup/restore, retention and access practices before
    collecting production addresses.
 3. **Requests and prices.** Customers choose actual published packages and available
    add-ons. Prices are shown only when the existing quote engine has a verified
-   price for the selected PIN, city and package. Otherwise the request can proceed
+   price for the selected city and package. Otherwise the request can proceed
    without promising a price or collecting money.
 4. **Staff scheduling (off by default).** After the customer approves the exact
    price and appointment, a staff member can convert a contacted request only
-   if an eligible partner has capacity at the verified PIN and requested slot.
+   if an eligible partner has capacity in the selected active city and requested slot.
    Enable ENABLE_ADMIN_REQUEST_SCHEDULING=true only after an authorized admin and
-   real partners, PIN coverage, tariffs and the production database are verified.
+   real partners, assigned cities, tariffs and the production database are verified.
    This does not enable customer instant checkout (ENABLE_ONLINE_BOOKING stays off).
 5. **Pay after service.** Job completion does not mark the payment as received.
    An admin explicitly records the full amount and actual payment method after
@@ -66,3 +65,14 @@ a local fake provider, disables all server outbound network calls, and exercises
 two customer accounts, independent address access, logout, booking and receipt
 persistence, and staff scheduling. This does not verify real Firebase SMS delivery,
 browser reCAPTCHA or any production provider/identity configuration.
+
+
+### City-only release compatibility
+
+New customers and staff select an active city; the partner must be active and authorized
+for both the city and the requested service, with a valid rate and available slot.
+No postal code is requested for a new service request, saved address, quote, checkout or job.
+Historical postal fields remain on disk and are not shown in the revised job panels.
+Pausing a city stops new requests; delete is blocked where saved or historical records exist.
+The isolated E2E suite covers conversion with no postal coverage configured, cross-city
+assignment rejection, and a legacy booking remaining available to the original assigned partner.
