@@ -29,7 +29,7 @@
   RewriteRule ^ - [L]
 
   # Known valid client routes: rewrite to index.html
-  RewriteRule ^(services|booking|checkout|about|contact|terms|privacy|faq|cancellation-refund-policy|pricing|account|vendor|admin)(/.*)?$ index.html [L]
+  RewriteRule ^(services|booking|checkout|service-areas|how-it-works|help|about|contact|terms|privacy|faq|cancellation-refund-policy|pricing|account|vendor|admin)(/.*)?$ index.html [L]
   RewriteRule ^$ index.html [L]
 
   # Everything else returns a real 404

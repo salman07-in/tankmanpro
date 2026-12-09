@@ -18,14 +18,10 @@ import {
   Sparkles,
   Instagram,
 } from 'lucide-react';
+import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isPublicCategory, isPublicService } from '../data/launchCities.ts';
 import {
   DEMO_CATEGORIES as INITIAL_DEMO_CATEGORIES,
-  DEMO_CITIES as INITIAL_DEMO_CITIES,
-  DEMO_COUPONS as INITIAL_DEMO_COUPONS,
-  DEMO_PRICE_OVERRIDES as INITIAL_DEMO_PRICE_OVERRIDES,
   DEMO_SERVICES as INITIAL_DEMO_SERVICES,
-  DEMO_SERVICE_AREAS as INITIAL_DEMO_SERVICE_AREAS,
-  DEMO_VENDORS as INITIAL_DEMO_VENDORS,
 } from '../data/demoCatalog.ts';
 import { lookupPinCoverage } from '../lib/portalRouting.ts';
 import {
@@ -108,30 +104,31 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   onNavigate,
 }) => {
   // Live Catalog & Operational State synced with /api/public/catalog
-  const [DEMO_CITIES, setLiveCities] = useState<City[]>(INITIAL_DEMO_CITIES);
+  const [DEMO_CITIES, setLiveCities] = useState<City[]>(LAUNCH_CITIES);
   const [DEMO_SERVICE_AREAS, setLiveServiceAreas] = useState<ServiceArea[]>(
-    INITIAL_DEMO_SERVICE_AREAS
+    []
   );
   const [DEMO_CATEGORIES, setLiveCategories] = useState<Category[]>(
-    INITIAL_DEMO_CATEGORIES
+    INITIAL_DEMO_CATEGORIES.filter(isPublicCategory)
   );
-  const [DEMO_SERVICES, setLiveServices] = useState<Service[]>(INITIAL_DEMO_SERVICES);
-  const [DEMO_VENDORS, setLiveVendors] = useState<Vendor[]>(INITIAL_DEMO_VENDORS);
+  const [DEMO_SERVICES, setLiveServices] = useState<Service[]>(INITIAL_DEMO_SERVICES.filter(isPublicService));
+  const [DEMO_VENDORS, setLiveVendors] = useState<Vendor[]>([]);
   const [DEMO_PRICE_OVERRIDES, setLivePriceOverrides] = useState<PriceOverride[]>(
-    INITIAL_DEMO_PRICE_OVERRIDES
+    []
   );
-  const [DEMO_COUPONS, setLiveCoupons] = useState<Coupon[]>(INITIAL_DEMO_COUPONS);
+  const [DEMO_COUPONS, setLiveCoupons] = useState<Coupon[]>([]);
+  const [onlinePaymentsAvailable, setOnlinePaymentsAvailable] = useState(false);
   const [liveCmsSettings, setLiveCmsSettings] = useState<CmsSettings | null>(null);
 
   // Active PIN / Location state (persisted in sessionStorage for seamless navigation)
   const [pinInput, setPinInput] = useState<string>(() => {
-    return sessionStorage.getItem('tankman_active_pin') || '110001';
+    return sessionStorage.getItem('tankman_active_pin') || '';
   });
   const [pinLookup, setPinLookup] = useState<PinLookupResult>(() =>
     lookupPinCoverage(
-      sessionStorage.getItem('tankman_active_pin') || '110001',
-      INITIAL_DEMO_CITIES,
-      INITIAL_DEMO_SERVICE_AREAS
+      sessionStorage.getItem('tankman_active_pin') || '',
+      LAUNCH_CITIES,
+      []
     )
   );
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
@@ -205,7 +202,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   // Phase 3 Customer Account Bookings & Live Tracker state
   const [customerBookings, setCustomerBookings] = useState<CustomerBookingRecord[]>([]);
   const [lookupPhoneInput, setLookupPhoneInput] = useState(() => {
-    return localStorage.getItem('tankman_customer_phone') || '9810044210';
+    return localStorage.getItem('tankman_customer_phone') || '';
   });
   const [lookupCodeInput, setLookupCodeInput] = useState('');
   const [isLoadingCustomerBookings, setIsLoadingCustomerBookings] = useState(false);
@@ -241,7 +238,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       if (Array.isArray(data.cities) && data.cities.length > 0) {
         setLiveCities(data.cities);
       }
-      if (Array.isArray(data.serviceAreas) && data.serviceAreas.length > 0) {
+      if (Array.isArray(data.serviceAreas)) {
         setLiveServiceAreas(data.serviceAreas);
       }
       if (Array.isArray(data.categories) && data.categories.length > 0) {
@@ -250,7 +247,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       if (Array.isArray(data.services) && data.services.length > 0) {
         setLiveServices(data.services);
       }
-      if (Array.isArray(data.vendors) && data.vendors.length > 0) {
+      if (Array.isArray(data.vendors)) {
         setLiveVendors(data.vendors);
       }
       if (Array.isArray(data.priceOverrides)) {
@@ -275,6 +272,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
   useEffect(() => {
     refreshPublicCatalog(pinInput);
+    fetch('/api/payments/config').then(r => r.json()).then(data => {
+      setOnlinePaymentsAvailable(data.enabled === true && data.mode === 'live');
+    }).catch(() => setOnlinePaymentsAvailable(false));
   }, [internalPath, refreshPublicCatalog]);
 
   const selectServiceForDraft = (service: Service, preferredVariantId?: string) => {
@@ -649,6 +649,11 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     e.preventDefault();
     setCheckoutError(null);
 
+    if (paymentMethod === 'razorpay_online' && !onlinePaymentsAvailable) {
+      setCheckoutError('Online payment is currently unavailable. Select Pay After Service.');
+      return;
+    }
+
     if (!pinLookup.serviceable || !pinLookup.city) {
       setCheckoutError(
         pinLookup.message ||
@@ -800,22 +805,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 },
               });
               rzp.open();
-            } else {
-              // Simulated Mode: Verify test payment seamlessly
-              const verifyRes = await fetch('/api/payments/razorpay/verify', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  razorpay_order_id: orderData.orderId,
-                  razorpay_payment_id: `pay_sim_${Date.now().toString().slice(-8)}`,
-                  razorpay_signature: 'simulated_dev_signature',
-                  bookingId: finalBooking.id,
-                }),
-              });
-              const verifyData = await verifyRes.json();
-              if (verifyData.ok && verifyData.booking) {
-                finalBooking = verifyData.booking;
-              }
             }
           }
         } catch {
@@ -923,11 +912,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
         <div className="bg-slate-950 text-slate-200 text-xs px-4 py-2 flex items-center justify-between gap-4">
           <div className="max-w-[1220px] mx-auto flex items-center justify-between w-full gap-4">
             <p className="truncate">
-              TankmanPro Home Services · Active PINs:{' '}
-              <span className="font-mono text-teal-300">110001</span> (New Delhi),{' '}
-              <span className="font-mono text-teal-300">242001</span> (Shahjahanpur),{' '}
-              <span className="font-mono text-teal-300">208002</span> (Kanpur) · Uncovered Test:{' '}
-              <span className="font-mono text-amber-300">400001</span>
+              TankmanPro Home Services · {LAUNCH_CITY_NAMES}
             </p>
             <button
               type="button"
@@ -1152,7 +1137,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 maxLength={6}
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="Enter 6-digit PIN (e.g. 110001, 242001, 208002)"
+                placeholder="Enter your 6-digit PIN"
                 className="flex-1 px-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
               />
               <button
@@ -1166,7 +1151,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
             {/* Quick City/PIN Presets */}
             <div className="mb-5">
               <div className="text-xs font-semibold text-slate-700 mb-2">
-                Active Service Cities &amp; PIN Zones:
+                Service Enquiry Cities:
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
                 {DEMO_SERVICE_AREAS.map((area) => {
@@ -1193,20 +1178,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     </button>
                   );
                 })}
-                <button
-                  type="button"
-                  onClick={() => {
-                    applyPinLookup('400001');
-                  }}
-                  className="text-left p-3 rounded-xl border border-amber-200 bg-amber-50/40 hover:bg-amber-50 text-xs text-slate-800 cursor-pointer"
-                >
-                  <div className="font-bold font-mono text-amber-900">
-                    400001 · Uncovered Test PIN
-                  </div>
-                  <div className="text-slate-600 truncate mt-0.5">
-                    Test unmapped area &amp; waitlist flow
-                  </div>
-                </button>
               </div>
             </div>
 
@@ -1220,7 +1191,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               <div className="font-semibold mb-0.5">
                 {pinLookup.serviceable ? 'Coverage Confirmed' : 'Coverage Notice'}
               </div>
-              <div>{pinLookup.message}</div>
+              <div>{pinLookup.message}{pinLookup.validFormat && <> <a className="text-teal-800 underline" href="https://wa.me/919648175639">Check availability on WhatsApp</a>.</>}</div>
             </div>
           </div>
         </div>
@@ -1624,7 +1595,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                                 onChange={(e) =>
                                   setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
                                 }
-                                placeholder="Enter 6-digit PIN (110001, 242001, 208002)"
+                                placeholder="Enter your 6-digit PIN"
                                 className="w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900"
                               />
                             </div>
@@ -1636,31 +1607,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                             </button>
                           </div>
 
-                          {/* Quick PIN Switchers */}
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1">
-                            <span className="text-slate-500">Quick select:</span>
-                            {[
-                              { pin: '110001', label: '110001 (New Delhi)' },
-                              { pin: '242001', label: '242001 (Shahjahanpur)' },
-                              { pin: '208002', label: '208002 (Kanpur)' },
-                              { pin: '400001', label: '400001 (Uncovered)' },
-                            ].map((preset) => (
-                              <button
-                                key={preset.pin}
-                                type="button"
-                                onClick={() => applyPinLookup(preset.pin)}
-                                className={`px-2 py-0.5 rounded font-mono transition-colors cursor-pointer ${
-                                  pinLookup.pinCode === preset.pin
-                                    ? preset.pin === '400001'
-                                      ? 'bg-amber-700 text-white font-semibold'
-                                      : 'bg-teal-700 text-white font-semibold'
-                                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                                }`}
-                              >
-                                {preset.label}
-                              </button>
-                            ))}
-                          </div>
                         </form>
 
                         {/* Live PIN Coverage Banner or Waitlist Opt-In */}
@@ -2115,7 +2061,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     {[
                       {
-                        service: DEMO_SERVICES.find((s) => s.id === 'srv_tank_cleaning') || DEMO_SERVICES[0],
+                        service: DEMO_SERVICES.find((s) => s.id === 'srv_mechanized_tank_clean') || DEMO_SERVICES[0],
                         variantId: 'var_tank_1000',
                         title: 'Water Tank Cleaning (Up to 1000L)',
                         desc: '4-stage dewatering, rotary jet scrub & UV sterilize',
@@ -2187,15 +2133,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
                   <div className="lg:col-span-5">
                     <div className="text-xs font-semibold text-teal-700 mb-1">
-                      PIN-Verified Coverage Directory
+                      Coverage by PIN code
                     </div>
                     <h2 className="text-2xl font-extrabold text-slate-950 tracking-tight mb-3">
-                      Active Service Cities &amp; PIN Zones
+                      Service Enquiry Cities
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-600 leading-relaxed mb-5">
                       TankmanPro routes every booking strictly by verified 6-digit Indian PIN code.
-                      Switch between New Delhi, Shahjahanpur, and Kanpur below to test City-Fixed
-                      and Vendor-Offer pricing modes.
+                      Contact us to confirm coverage for your PIN if it is not listed.
                     </p>
                     <button
                       type="button"
@@ -2218,6 +2163,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                         >
                           <div className="text-[11px] text-slate-500">{city.state}</div>
                           <h3 className="text-base font-bold text-slate-950 mb-2.5">{city.name}</h3>
+                          {areas.length === 0 && <a href="https://wa.me/919648175639" className="text-xs text-teal-700 underline">Ask about your PIN</a>}
                           <div className="space-y-2">
                             {areas.map((area) => (
                               <div
@@ -2567,10 +2513,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   {!pinLookup.serviceable ? (
                     <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
                       PIN <span className="font-mono font-bold">{pinLookup.pinCode}</span> is not in
-                      an active service area. Switch to <span className="font-mono">110001</span>{' '}
-                      (New Delhi), <span className="font-mono">242001</span> (Shahjahanpur), or{' '}
-                      <span className="font-mono">208002</span> (Kanpur) to see bookable city
-                      tariffs and partner offers.
+                      an active online service area. Contact TankmanPro to check availability.
                     </div>
                   ) : currentPricingMode === 'vendor_offer' ? (
                     <div className="space-y-3 mt-3">
@@ -2625,11 +2568,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                       shown in your quote, and TankmanPro automatically assigns the least-active
                       eligible partner crew covering PIN{' '}
                       <span className="font-mono font-semibold">{pinLookup.pinCode}</span>.
-                      <div className="mt-2 text-slate-500">
-                        Tip: Switch to PIN <span className="font-mono">242001</span> (Shahjahanpur)
-                        on Water Tank Cleaning or <span className="font-mono">110001</span> (New
-                        Delhi) on AC Service to test Vendor-Offer selection mode.
-                      </div>
                     </div>
                   )}
                 </section>
@@ -2882,7 +2820,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   </div>
                   <p className="text-xs text-amber-900 leading-relaxed">
                     {pinLookup.message} Bookings from unsupported locations are blocked by the
-                    server. Select an active PIN code (e.g. 110001, 242001, or 208002) to proceed.
+                    server. If your PIN is not listed, contact TankmanPro to check availability.
                   </p>
                 </div>
                 <button
@@ -3460,7 +3398,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                       </button>
 
                       {/* Option 2: Razorpay Online */}
-                      <button
+                      {onlinePaymentsAvailable && <button
                         type="button"
                         onClick={() => setPaymentMethod('razorpay_online')}
                         className={`p-4 rounded-xl border text-left transition-all cursor-pointer ${
@@ -3478,7 +3416,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                         <div className="text-[11px] text-slate-600 mt-1 leading-snug">
                           Pay securely via UPI (GPay/PhonePe), Credit/Debit Cards, or NetBanking.
                         </div>
-                      </button>
+                      </button>}
                     </div>
 
                     {checkoutError && (
@@ -3520,7 +3458,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                         <Sparkles className="w-4 h-4 text-teal-700" />
                         <span>Offers &amp; Promo Codes</span>
                       </div>
-                      <span className="text-[11px] text-teal-700 font-semibold">10% OFF Available</span>
                     </div>
 
                     <div className="flex gap-2">
@@ -3534,18 +3471,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                             couponCode: e.target.value.toUpperCase(),
                           }))
                         }
-                        placeholder="Enter CLEAN10"
+                        placeholder="Enter promo code"
                         className="flex-1 px-3 py-2 text-xs font-mono uppercase border border-slate-300 rounded-xl focus:outline-none focus:ring-1 focus:ring-teal-700"
                       />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBookingDraft((prev) => ({ ...prev, couponCode: 'CLEAN10' }))
-                        }
-                        className="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold rounded-xl cursor-pointer border border-teal-200 transition-colors"
-                      >
-                        Apply CLEAN10
-                      </button>
                     </div>
 
                     {activeQuote.couponMessage && (
@@ -3647,7 +3575,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               </p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               {DEMO_CITIES.map((city) => {
                 const areas = DEMO_SERVICE_AREAS.filter((a) => a.cityId === city.id);
                 return (
@@ -3658,6 +3586,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     <div>
                       <div className="text-xs text-slate-500">{city.state}</div>
                       <h2 className="text-xl font-bold text-slate-900">{city.name}</h2>
+                      {areas.length === 0 && (
+                        <a className="text-sm text-teal-700 underline" href={`https://wa.me/919648175639?text=${encodeURIComponent(`Hi TankmanPro, can you confirm service for my PIN code in ${city.name}?`)}`}>Check your PIN on WhatsApp</a>
+                      )}
                     </div>
 
                     <div className="divide-y divide-slate-200">
@@ -3787,7 +3718,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               {[
                 {
                   q: 'How do I check if my neighbourhood is covered?',
-                  a: 'Enter your 6-digit PIN code in the top bar or homepage availability checker. Active covered PINs include 110001, 110016, 110075 (New Delhi), 242001, 242226 (Shahjahanpur), and 208001, 208002 (Kanpur).',
+                  a: 'Enter your 6-digit PIN code in the top bar or homepage availability checker. For PINs not listed, call or WhatsApp TankmanPro to confirm service availability.',
                 },
                 {
                   q: 'What happens if my PIN code is not covered yet?',
@@ -3992,7 +3923,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     return;
                   }
                   setAuthFeedback(
-                    'Phase 1 Preview: Firebase Authentication connects in Phase 2. You can inspect the Customer Account shell at /account.'
+                    'Online account sign-in is not available. Contact TankmanPro for booking assistance.'
                   );
                 }}
                 className="space-y-4"
@@ -4136,7 +4067,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     onChange={(e) =>
                       setLookupPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))
                     }
-                    placeholder="e.g. 9810044210"
+                    placeholder="Your mobile number"
                     className="w-full px-3.5 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -4194,22 +4125,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   No Recorded Bookings Found for Current Filter
                 </div>
                 <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                  Create a booking on the storefront or enter a registered mobile number (such as{' '}
-                  <span className="font-mono font-semibold">9810044210</span>) or booking reference
-                  (such as <span className="font-mono font-semibold">TMP-2026-1001</span>) above.
+                  Enter the mobile number and reference from your booking above.
                 </p>
                 <div className="flex justify-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLookupPhoneInput('9810044210');
-                      setLookupCodeInput('');
-                      loadCustomerBookings('9810044210', '');
-                    }}
-                    className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg cursor-pointer"
-                  >
-                    Quick Fill Verified Phone (9810044210)
-                  </button>
                   <button
                     type="button"
                     onClick={() => onNavigate('/services')}
@@ -4656,7 +4574,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 <span>Follow @tankmanpro.in</span>
               </a>
               <span>·</span>
-              <div>New Delhi · Shahjahanpur · Kanpur</div>
+              <div>{LAUNCH_CITY_NAMES}</div>
             </div>
           </div>
         </div>

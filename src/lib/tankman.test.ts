@@ -821,3 +821,15 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
 
 
 
+
+test('Launch coverage never promotes demo PINs or demo vendors', async () => {
+  const { LAUNCH_CITIES, isLaunchArea, isRealVendor, isPublicService } = await import('../data/launchCities.ts');
+  assert.deepEqual(LAUNCH_CITIES.map(city => city.name), ['Delhi', 'Shahjahanpur', 'Sitapur', 'Bareilly']);
+  assert.equal(DEMO_SERVICE_AREAS.filter(isLaunchArea).length, 0);
+  assert.equal(DEMO_VENDORS.filter(isRealVendor).length, 0);
+  const delhiArea = DEMO_SERVICE_AREAS.find(area => area.cityId === 'city_delhi')!;
+  const rejectedKanpur = DEMO_SERVICE_AREAS.find(area => area.cityId === 'city_kanpur')!;
+  assert.equal(isLaunchArea({ ...delhiArea, isDemo: false }), true);
+  assert.equal(isLaunchArea({ ...rejectedKanpur, isDemo: false }), false);
+  assert.equal(DEMO_SERVICES.filter(isPublicService).some(service => service.categoryId === 'cat_aesthetics'), false);
+});

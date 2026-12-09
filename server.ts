@@ -1,3 +1,4 @@
+import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isLaunchArea, isPublicCategory, isPublicService, isRealVendor } from './src/data/launchCities.ts';
 import dotenv from 'dotenv';
 dotenv.config();
 import fs from 'fs';
@@ -60,7 +61,6 @@ import {
   computeRazorpaySignature,
   verifyRazorpayPaymentSignature,
   verifyRazorpayWebhookSignature,
-  generateSimulatedRazorpayOrder,
 } from './src/lib/paymentEngine.ts';
 import type {
   Booking,
@@ -89,7 +89,10 @@ const __dirname = path.dirname(__filename);
 // Permanent Platform Database State (Loaded from disk & synced with Cloud Firestore)
 const platformDb = loadPlatformDatabase();
 
-let liveCities: City[] = platformDb.cities;
+let liveCities: City[] = [
+  ...platformDb.cities,
+  ...LAUNCH_CITIES.filter(city => !platformDb.cities.some(existing => existing.id === city.id)),
+];
 let liveServiceAreas: ServiceArea[] = platformDb.serviceAreas;
 let liveCategories: Category[] = platformDb.categories;
 let liveServices: Service[] = platformDb.services;
@@ -139,6 +142,17 @@ function getCurrentDatabaseSnapshot(): PlatformDatabase {
 function syncLiveDatabase() {
   savePlatformDatabase(getCurrentDatabaseSnapshot());
 }
+const publicCoverage = () => liveServiceAreas.filter(isLaunchArea);
+const publicPartners = () => liveVendors.filter(isRealVendor);
+const publicPrices = () => livePriceOverrides.filter(p => !p.isDemo);
+const publicCoupons = () => liveCoupons.filter(c => !c.isDemo);
+const PUBLIC_RAZORPAY_DISABLED = 'Online payment is not configured. Select pay after service.';
+function getLiveRazorpayKeys() {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim() ?? '';
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() ?? '';
+  return keyId.startsWith('rzp_live_') && keySecret ? { keyId, keySecret } : null;
+}
+
 const processedRazorpayWebhookEventIds = new Set<string>();
 
 // Active Admin Session Tokens
@@ -2166,22 +2180,9 @@ async function startServer() {
   // 4. Production-Ready Razorpay Payment Gateway & Webhook Engine
   // 4A. Payment Config & Mode Check
   app.get('/api/payments/config', (_req, res) => {
-    const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-    const isLiveKey = keyId.startsWith('rzp_live_');
-    const isTestKey = keyId.startsWith('rzp_test_');
-    const isConfigured = Boolean(keyId && keySecret);
-
-    res.json({
-      ok: true,
-      enabled: true,
-      configured: isConfigured,
-      keyId: isConfigured ? keyId : 'rzp_test_tankmanpro_mock',
-      mode: isLiveKey ? 'live' : isTestKey ? 'test' : 'simulated',
-      message: isConfigured
-        ? `Razorpay active in ${isLiveKey ? 'LIVE' : 'TEST'} mode.`
-        : 'Razorpay simulated test mode active. Real payments require RAZORPAY_KEY_ID in .env.',
-    });
+    const keys = getLiveRazorpayKeys();
+    res.json({ ok: true, enabled: Boolean(keys), configured: Boolean(keys), keyId: keys?.keyId ?? null,
+      mode: keys ? 'live' : 'disabled' });
   });
 
   // 4B. Razorpay Order Creation
@@ -2202,9 +2203,12 @@ async function startServer() {
         return;
       }
 
-      const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-      const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-      const isConfigured = Boolean(keyId && keySecret);
+      const keys = getLiveRazorpayKeys();
+      if (!keys) {
+        res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+        return;
+      }
+      const { keyId, keySecret } = keys;
 
       // Associate with live booking if bookingId or bookingCode provided
       const booking = liveBookings.find(
@@ -2214,8 +2218,14 @@ async function startServer() {
           b.bookingNumber === bookingCode
       );
 
-      if (isConfigured) {
-        // Live or Test Key call to official Razorpay API
+      if (!booking || booking.paymentMethod !== 'razorpay_online' ||
+          booking.quoteSnapshot.finalTotalPaise !== amountPaise || booking.paymentStatus === 'paid') {
+        res.status(400).json({ ok: false, error: 'No matching unpaid booking for this amount.' });
+        return;
+      }
+
+      {
+        // Live key call to official Razorpay API
         const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
         const receipt = (
           booking?.bookingCode ||
@@ -2266,33 +2276,6 @@ async function startServer() {
           keyId,
           isSimulated: false,
         });
-      } else {
-        // Sandbox Simulation Mode for development & preview
-        const simOrder = generateSimulatedRazorpayOrder({
-          bookingId: booking?.id || bookingId || 'sim_booking',
-          bookingCode: booking?.bookingCode || bookingCode,
-          amountPaise,
-          customerName,
-          customerEmail,
-          customerPhone: customerPhone || booking?.customerPhone,
-          serviceTitle: serviceTitle || booking?.serviceTitle,
-        });
-
-        if (booking) {
-          booking.razorpayOrderId = simOrder.id;
-          booking.paymentStatus = 'created';
-        }
-
-        res.json({
-          ok: true,
-          orderId: simOrder.id,
-          amount: simOrder.amount,
-          currency: simOrder.currency,
-          keyId: 'rzp_test_tankmanpro_mock',
-          isSimulated: true,
-          message:
-            'Development simulation order generated. Inject RAZORPAY_KEY_ID in .env for live gateway.',
-        });
       }
     } catch (err: any) {
       res.status(500).json({
@@ -2320,15 +2303,18 @@ async function startServer() {
       return;
     }
 
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-    const isSimulated = String(razorpay_order_id).startsWith('order_sim_');
+    const keys = getLiveRazorpayKeys();
+    if (!keys) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
 
-    if (!isSimulated && keySecret) {
+    {
       const isValid = verifyRazorpayPaymentSignature({
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
         signature: razorpay_signature || '',
-        secret: keySecret,
+        secret: keys.keySecret,
       });
 
       if (!isValid) {
@@ -2340,13 +2326,12 @@ async function startServer() {
       }
     }
 
-    // Find and update matching booking in authoritative store
-    const booking = liveBookings.find(
-      (b) =>
-        b.id === bookingId ||
-        b.bookingCode === bookingCode ||
-        b.razorpayOrderId === razorpay_order_id
-    );
+    const booking = liveBookings.find(b => b.razorpayOrderId === razorpay_order_id &&
+      (!bookingId || b.id === bookingId) && (!bookingCode || b.bookingCode === bookingCode));
+    if (!booking) {
+      res.status(404).json({ ok: false, error: 'No matching payment order.' });
+      return;
+    }
 
     if (booking) {
       booking.paymentStatus = 'paid';
@@ -2592,7 +2577,7 @@ async function startServer() {
   app.get('/api/public/service-areas', (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
     if (pin) {
-      const result = lookupPinCoverage(pin, liveCities, liveServiceAreas);
+      const result = lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage());
       res.json({
         ...result,
         isDemoData: false,
@@ -2601,9 +2586,9 @@ async function startServer() {
     }
 
     res.json({
-      cities: liveCities.filter((c) => c.active),
-      serviceAreas: liveServiceAreas.filter((a) => a.active),
-      cmsSettings: liveCmsSettings,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
       isDemoData: false,
     });
   });
@@ -2612,22 +2597,22 @@ async function startServer() {
   app.get('/api/public/catalog', (req, res) => {
     const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
     const pinLookup = pin
-      ? lookupPinCoverage(pin, liveCities, liveServiceAreas)
+      ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage())
       : null;
     const activeCityId = pinLookup?.serviceable ? pinLookup.city?.id : undefined;
 
-    const publishedCategories = liveCategories
+    const publishedCategories = liveCategories.filter(isPublicCategory)
       .filter((c) => c.status === 'published')
       .sort((a, b) => a.sortOrder - b.sortOrder);
 
-    const publishedServices = liveServices
+    const publishedServices = liveServices.filter(isPublicService)
       .filter((s) => s.status === 'published')
       .map((service) => {
         const primaryVariant =
           service.variants.find((v) => v.active) || service.variants[0];
         let startingPricePaise = primaryVariant.basePricePaise;
         let pricingMode = service.defaultPricingMode;
-        let availableInSelectedPin = true;
+        let availableInSelectedPin = Boolean(activeCityId);
 
         if (activeCityId && pinLookup?.serviceable) {
           pricingMode = resolveServicePricingMode(service, activeCityId);
@@ -2639,8 +2624,8 @@ async function startServer() {
               variantId: primaryVariant.id,
               cityId: activeCityId,
               pinCode: pinLookup.pinCode,
-              vendors: liveVendors,
-              priceOverrides: livePriceOverrides,
+              vendors: publicPartners(),
+              priceOverrides: publicPrices(),
             });
             if (offers.length > 0) {
               startingPricePaise = offers[0].amountPaise;
@@ -2652,7 +2637,7 @@ async function startServer() {
               service,
               variantId: primaryVariant.id,
               cityId: activeCityId,
-              priceOverrides: livePriceOverrides,
+              priceOverrides: publicPrices(),
             });
             if (resolved.bookable && resolved.unitPricePaise !== null) {
               startingPricePaise = resolved.unitPricePaise;
@@ -2671,7 +2656,7 @@ async function startServer() {
       });
 
     // Sanitized public vendor profiles for storefront offer comparison & slot availability
-    const publicVendors: Vendor[] = liveVendors
+    const publicVendors: Vendor[] = publicPartners()
       .filter((v) => v.status === 'active')
       .map((v) => ({
         uid: v.uid,
@@ -2701,12 +2686,12 @@ async function startServer() {
     res.json({
       categories: publishedCategories,
       services: publishedServices,
-      cities: liveCities.filter((c) => c.active),
-      serviceAreas: liveServiceAreas.filter((a) => a.active),
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
       vendors: publicVendors,
-      priceOverrides: livePriceOverrides.filter((po) => po.active),
-      coupons: liveCoupons.filter((c) => c.active),
-      cmsSettings: liveCmsSettings,
+      priceOverrides: publicPrices().filter((po) => po.active),
+      coupons: publicCoupons().filter((c) => c.active),
+      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
       pinResolution: pinLookup,
       isDemoData: false,
     });
@@ -2719,7 +2704,7 @@ async function startServer() {
     const variantIdParam =
       typeof req.query.variantId === 'string' ? req.query.variantId.trim() : '';
 
-    const service = liveServices.find(
+    const service = liveServices.filter(isPublicService).find(
       (s) => (s.slug === slug || s.id === slug) && s.status === 'published'
     );
 
@@ -2733,7 +2718,7 @@ async function startServer() {
       service.variants.find((v) => v.active)!;
 
     const pinLookup = pin
-      ? lookupPinCoverage(pin, liveCities, liveServiceAreas)
+      ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage())
       : null;
 
     let pricingMode = service.defaultPricingMode;
@@ -2748,15 +2733,15 @@ async function startServer() {
           variantId: activeVariant.id,
           cityId: pinLookup.city.id,
           pinCode: pinLookup.pinCode,
-          vendors: liveVendors,
-          priceOverrides: livePriceOverrides,
+          vendors: publicPartners(),
+          priceOverrides: publicPrices(),
         });
       } else {
         cityPriceResolution = resolveEffectivePricePaise({
           service,
           variantId: activeVariant.id,
           cityId: pinLookup.city.id,
-          priceOverrides: livePriceOverrides,
+          priceOverrides: publicPrices(),
         });
       }
     }
@@ -2792,12 +2777,12 @@ async function startServer() {
         selectedVendorUid: body.selectedVendorUid ? String(body.selectedVendorUid) : undefined,
         couponCode: body.couponCode ? String(body.couponCode) : undefined,
       },
-      cities: liveCities,
-      serviceAreas: liveServiceAreas,
-      services: liveServices,
-      vendors: liveVendors,
-      priceOverrides: livePriceOverrides,
-      coupons: liveCoupons,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      services: liveServices.filter(isPublicService),
+      vendors: publicPartners(),
+      priceOverrides: publicPrices(),
+      coupons: publicCoupons(),
       taxRatePercent: liveCmsSettings.defaultTaxRatePercent || 0,
     });
 
@@ -2812,7 +2797,7 @@ async function startServer() {
       subtotalPaise: Number(subtotalPaise || 0),
       cityId: String(cityId || ''),
       serviceId: String(serviceId || ''),
-      coupons: liveCoupons,
+      coupons: publicCoupons(),
     });
     res.json(result);
   });
@@ -2831,7 +2816,7 @@ async function startServer() {
         ? req.query.selectedVendorUid.trim()
         : undefined;
 
-    const pinLookup = lookupPinCoverage(pinCode, liveCities, liveServiceAreas);
+    const pinLookup = lookupPinCoverage(pinCode, LAUNCH_CITIES, publicCoverage());
     if (!pinLookup.serviceable || !pinLookup.city) {
       res.json({
         serviceable: false,
@@ -2844,7 +2829,7 @@ async function startServer() {
       return;
     }
 
-    const service = liveServices.find(
+    const service = liveServices.filter(isPublicService).find(
       (s) => (s.id === serviceId || s.slug === serviceId) && s.status === 'published'
     );
     if (!service) {
@@ -2863,9 +2848,9 @@ async function startServer() {
       cityId: pinLookup.city.id,
       pinCode,
       scheduledDate,
-      vendors: liveVendors,
+      vendors: publicPartners(),
       existingBookings: liveBookings,
-      priceOverrides: livePriceOverrides,
+      priceOverrides: publicPrices(),
       selectedVendorUid,
     });
 
@@ -2883,15 +2868,19 @@ async function startServer() {
   // 9C. Phase 3 — Authoritative Customer Booking Creation & Vendor Dispatch
   app.post('/api/bookings', (req, res) => {
     const input = (req.body || {}) as CreateCustomerBookingInput;
+    if (input.paymentMethod === 'razorpay_online' && !getLiveRazorpayKeys()) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
 
     const result = createCustomerBookingTransaction({
       input,
-      cities: liveCities,
-      serviceAreas: liveServiceAreas,
-      services: liveServices,
-      vendors: liveVendors,
-      priceOverrides: livePriceOverrides,
-      coupons: liveCoupons,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      services: liveServices.filter(isPublicService),
+      vendors: publicPartners(),
+      priceOverrides: publicPrices(),
+      coupons: publicCoupons(),
       existingBookings: liveBookings,
       assignmentPolicy: liveCmsSettings.defaultAssignmentPolicy || 'auto_score',
       taxRatePercent: liveCmsSettings.defaultTaxRatePercent || 0,
@@ -3191,7 +3180,7 @@ async function startServer() {
 
   const TANKMAN_HOMEPAGE_MARKDOWN = `# TankmanPro — Professional Water Tank Cleaning & Home Maintenance Services
 
-> On-demand mechanized water tank cleaning, certified electrician repairs, licensed plumbing, interior/exterior painting, carpentry, and AC service across Delhi NCR, Shahjahanpur, and Kanpur with transparent city-wise pricing.
+> On-demand mechanized water tank cleaning, certified electrician repairs, licensed plumbing, interior/exterior painting, carpentry, and AC service with service enquiries in Delhi, Shahjahanpur, Sitapur, and Bareilly.
 
 ## Immediate Contact & Machine Details
 - **Helpline / Phone:** +91 96481 75639
@@ -3213,12 +3202,10 @@ async function startServer() {
 9. **Bathroom & Tile Cleaning (cat_bathroom):** Machine scrubbing, limescale removal, grout brightening, and toilet sanitization. Starting from ₹499.
 10. **Fan, Floor & Home Care (cat_fan_appliances):** High-reach ceiling fan cleaning, microfiber floor buffing. Starting from ₹199.
 11. **Car & Bike Wash (cat_vehicle_wash):** Doorstep foam wash, exterior wax, interior vacuuming. Starting from ₹199.
-12. **Beedare Skin & Aesthetics (cat_aesthetics):** At-home professional chemical peels, Dermapen rejuvenation, aesthetic salon care. Starting from ₹1499.
 
-## Verified Service Locations
-- **Delhi NCR:** 110001–110096, Noida, Gurgaon
-- **Shahjahanpur:** 242001 and surrounding sectors
-- **Kanpur:** 208001–208027
+## Service enquiries
+${LAUNCH_CITY_NAMES}
+Contact TankmanPro to confirm coverage for your PIN code.
 
 ## Machine-Readable Resources
 - [llms.txt](https://wheat-wallaby-789247.hostingersite.com/llms.txt): Agent discovery document
@@ -3330,6 +3317,8 @@ async function startServer() {
     '/',
     '',
     '/services',
+    '/service-areas',
+    '/how-it-works',
     '/booking',
     '/checkout',
     '/about',

@@ -37,7 +37,7 @@
         "properties": {
           "pincode": {
             "type": "string",
-            "description": "6-digit Indian PIN code, e.g. 110001, 242001, 208001"
+            "description": "Your 6-digit Indian PIN code"
           }
         },
         "required": ["pincode"]

@@ -1,3 +1,4 @@
+import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isPublicCategory, isPublicService } from '../data/launchCities.ts';
 /**
  * TankmanPro — Permanent Database & Firestore Persistence Engine
  *
@@ -25,18 +26,13 @@ import type {
 } from '../types/domain.ts';
 import {
   DEMO_CATEGORIES,
-  DEMO_CITIES,
-  DEMO_COUPONS,
-  DEMO_PRICE_OVERRIDES,
   DEMO_SERVICES,
-  DEMO_SERVICE_AREAS,
 } from '../data/demoCatalog.ts';
 import {
   INITIAL_BOOKINGS,
   INITIAL_BOOKING_EVENTS,
   INITIAL_CMS_SETTINGS,
   INITIAL_NOTIFICATIONS,
-  SEEDED_VENDORS,
 } from '../data/initialOperationsData.ts';
 import { db, doc, setDoc, deleteDoc } from '../firebase.ts';
 
@@ -78,17 +74,17 @@ export interface PlatformDatabase {
  */
 function createInitialDatabase(): PlatformDatabase {
   return {
-    cities: structuredClone(DEMO_CITIES),
-    serviceAreas: structuredClone(DEMO_SERVICE_AREAS),
-    categories: structuredClone(DEMO_CATEGORIES),
-    services: structuredClone(DEMO_SERVICES),
-    vendors: structuredClone(SEEDED_VENDORS),
-    priceOverrides: structuredClone(DEMO_PRICE_OVERRIDES),
-    coupons: structuredClone(DEMO_COUPONS),
+    cities: structuredClone(LAUNCH_CITIES),
+    serviceAreas: [],
+    categories: structuredClone(DEMO_CATEGORIES.filter(isPublicCategory)),
+    services: structuredClone(DEMO_SERVICES.filter(isPublicService)),
+    vendors: [],
+    priceOverrides: [],
+    coupons: [],
     bookings: structuredClone(INITIAL_BOOKINGS),
     bookingEvents: structuredClone(INITIAL_BOOKING_EVENTS),
     notifications: structuredClone(INITIAL_NOTIFICATIONS),
-    cmsSettings: structuredClone(INITIAL_CMS_SETTINGS),
+    cmsSettings: { ...structuredClone(INITIAL_CMS_SETTINGS), announcementText: LAUNCH_CITY_NAMES },
     waitlistEntries: [],
     contactSubmissions: [],
     version: '1.0.0',

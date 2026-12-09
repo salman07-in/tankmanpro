@@ -1,3 +1,24 @@
+// src/data/launchCities.ts
+var LAUNCH_CITIES = [
+  ["delhi", "Delhi", "Delhi"],
+  ["shahjahanpur", "Shahjahanpur", "Uttar Pradesh"],
+  ["sitapur", "Sitapur", "Uttar Pradesh"],
+  ["bareilly", "Bareilly", "Uttar Pradesh"]
+].map(([slug, name, state]) => ({
+  id: `city_${slug}`,
+  slug,
+  name,
+  state,
+  active: true,
+  isDemo: false
+}));
+var LAUNCH_CITY_NAMES = LAUNCH_CITIES.map((city) => city.name).join(" \xB7 ");
+var launchIds = new Set(LAUNCH_CITIES.map((city) => city.id));
+var isLaunchArea = (area) => launchIds.has(area.cityId) && area.active && !area.isDemo;
+var isRealVendor = (vendor) => !vendor.isDemo && !vendor.uid.startsWith("vendor_demo_");
+var isPublicCategory = (category) => category.id !== "cat_aesthetics";
+var isPublicService = (service) => service.categoryId !== "cat_aesthetics" && !service.id.startsWith("srv_beedare_");
+
 // server.ts
 import dotenv from "dotenv";
 import fs2 from "fs";
@@ -13,128 +34,6 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 // src/data/demoCatalog.ts
-var DEMO_CITIES = [
-  {
-    id: "city_delhi",
-    name: "New Delhi",
-    state: "Delhi NCR",
-    slug: "new-delhi",
-    supportPhone: "+91 96481 75639",
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "city_shahjahanpur",
-    name: "Shahjahanpur",
-    state: "Uttar Pradesh",
-    slug: "shahjahanpur",
-    supportPhone: "+91 96481 75639",
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "city_kanpur",
-    name: "Kanpur",
-    state: "Uttar Pradesh",
-    slug: "kanpur",
-    supportPhone: "+91 96481 75639",
-    active: true,
-    isDemo: true
-  }
-];
-var DEMO_SERVICE_AREAS = [
-  {
-    id: "sa_del_110001",
-    cityId: "city_delhi",
-    cityName: "New Delhi",
-    state: "Delhi NCR",
-    pinCode: "110001",
-    zoneLabel: "Central Delhi",
-    neighbourhoods: ["Connaught Place", "Barakhamba", "Janpath"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_del_1", "vendor_demo_del_2"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_del_110016",
-    cityId: "city_delhi",
-    cityName: "New Delhi",
-    state: "Delhi NCR",
-    pinCode: "110016",
-    zoneLabel: "South Delhi",
-    neighbourhoods: ["Hauz Khas", "Green Park", "IIT Delhi Area"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_del_1", "vendor_demo_del_2"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_del_110075",
-    cityId: "city_delhi",
-    cityName: "New Delhi",
-    state: "Delhi NCR",
-    pinCode: "110075",
-    zoneLabel: "Dwarka Sub-City",
-    neighbourhoods: ["Dwarka Sector 4", "Dwarka Sector 10", "Dwarka Sector 12"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_del_1"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_spn_242001",
-    cityId: "city_shahjahanpur",
-    cityName: "Shahjahanpur",
-    state: "Uttar Pradesh",
-    pinCode: "242001",
-    zoneLabel: "City Centre & Sadar",
-    neighbourhoods: ["Sadar Bazar", "Civil Lines", "Town Hall", "Kanth Road"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_spn_1", "vendor_demo_spn_2"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_spn_242226",
-    cityId: "city_shahjahanpur",
-    cityName: "Shahjahanpur",
-    state: "Uttar Pradesh",
-    pinCode: "242226",
-    zoneLabel: "Roza Industrial & Residential",
-    neighbourhoods: ["Roza Junction", "Railway Colony", "Lodhipur"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_spn_1", "vendor_demo_spn_2"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_knp_208001",
-    cityId: "city_kanpur",
-    cityName: "Kanpur",
-    state: "Uttar Pradesh",
-    pinCode: "208001",
-    zoneLabel: "Kanpur Central",
-    neighbourhoods: ["Mall Road", "Civil Lines", "Canal Road"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_spn_1"],
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "sa_knp_208002",
-    cityId: "city_kanpur",
-    cityName: "Kanpur",
-    state: "Uttar Pradesh",
-    pinCode: "208002",
-    zoneLabel: "South Kanpur",
-    neighbourhoods: ["Kidwai Nagar", "Govind Nagar", "Barra"],
-    supportedServiceIds: [],
-    assignedVendorUids: ["vendor_demo_spn_1"],
-    active: true,
-    isDemo: true
-  }
-];
 var DEMO_CATEGORIES = [
   {
     id: "cat_water_tank",
@@ -3326,276 +3225,6 @@ var DEMO_VENDORS = [
     isDemo: true
   }
 ];
-var DEMO_PRICE_OVERRIDES = [
-  {
-    id: "po_tank_500_del_city",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_500_1000",
-    cityId: "city_delhi",
-    amountPaise: 49900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_500_knp_city",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_500_1000",
-    cityId: "city_kanpur",
-    amountPaise: 49900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_500_spn_city",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_500_1000",
-    cityId: "city_shahjahanpur",
-    amountPaise: 89900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_500_spn_vendor1",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_500_1000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_1",
-    amountPaise: 85e3,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_500_spn_vendor2",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_500_1000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_2",
-    amountPaise: 89e3,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_1000_spn_vendor1",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_1000_1500",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_1",
-    amountPaise: 89900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_1000_spn_vendor2",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_1000_1500",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_2",
-    amountPaise: 94900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_1500_del_city",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_1500_2000",
-    cityId: "city_delhi",
-    amountPaise: 149900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_1500_spn_vendor1",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_1500_2000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_1",
-    amountPaise: 139900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_1500_spn_vendor2",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_1500_2000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_2",
-    amountPaise: 149900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_4000_spn_vendor1",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_4000_5000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_1",
-    amountPaise: 239900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_tank_4000_spn_vendor2",
-    serviceId: "srv_mechanized_tank_clean",
-    variantId: "var_tank_4000_5000",
-    cityId: "city_shahjahanpur",
-    vendorUid: "vendor_demo_spn_2",
-    amountPaise: 249900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_single_del_vendor1",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_single",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_1",
-    amountPaise: 59900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_single_del_vendor2",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_single",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_2",
-    amountPaise: 62900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_twin_del_vendor1",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_twin",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_1",
-    amountPaise: 109900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_twin_del_vendor2",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_twin",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_2",
-    amountPaise: 114900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_install_del_vendor1",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_install",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_1",
-    amountPaise: 149900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  },
-  {
-    id: "po_ac_install_del_vendor2",
-    serviceId: "srv_ac_foam_jet",
-    variantId: "var_ac_install",
-    cityId: "city_delhi",
-    vendorUid: "vendor_demo_del_2",
-    amountPaise: 154900,
-    currency: "INR",
-    active: true,
-    updatedByUid: "admin_seed",
-    updatedAtIso: "2026-10-20T00:00:00Z",
-    isDemo: true
-  }
-];
-var DEMO_COUPONS = [
-  {
-    id: "cpn_clean10",
-    code: "CLEAN10",
-    internalName: "10% Hygiene Discount",
-    description: "10% off on water tank cleaning and home services (up to \u20B9200 max discount).",
-    discountType: "percentage",
-    discountValue: 10,
-    maxDiscountCapPaise: 2e4,
-    minOrderSubtotalPaise: 3e4,
-    validFromIso: "2025-01-01T00:00:00Z",
-    validUntilIso: "2027-12-31T23:59:59Z",
-    totalRedemptionLimit: 500,
-    currentRedemptions: 12,
-    perCustomerLimit: 2,
-    newCustomerOnly: false,
-    active: true,
-    isDemo: true
-  },
-  {
-    id: "cpn_delhi150",
-    code: "DELHI150",
-    internalName: "Delhi NCR Flat \u20B9150 Off",
-    description: "Flat \u20B9150 off on orders above \u20B9800 in New Delhi service areas.",
-    discountType: "fixed",
-    discountValue: 15e3,
-    minOrderSubtotalPaise: 8e4,
-    validFromIso: "2025-01-01T00:00:00Z",
-    validUntilIso: "2027-12-31T23:59:59Z",
-    applicableCityIds: ["city_delhi"],
-    totalRedemptionLimit: 100,
-    currentRedemptions: 5,
-    perCustomerLimit: 1,
-    newCustomerOnly: false,
-    active: true,
-    isDemo: true
-  }
-];
 
 // src/data/initialOperationsData.ts
 var SEEDED_VENDORS = DEMO_VENDORS.map((v, idx) => ({
@@ -3693,17 +3322,17 @@ var DATA_DIR = path.resolve(__dirname, "../data");
 var DB_FILE_PATH = path.resolve(DATA_DIR, "tankman_production_db.json");
 function createInitialDatabase() {
   return {
-    cities: structuredClone(DEMO_CITIES),
-    serviceAreas: structuredClone(DEMO_SERVICE_AREAS),
-    categories: structuredClone(DEMO_CATEGORIES),
-    services: structuredClone(DEMO_SERVICES),
-    vendors: structuredClone(SEEDED_VENDORS),
-    priceOverrides: structuredClone(DEMO_PRICE_OVERRIDES),
-    coupons: structuredClone(DEMO_COUPONS),
+    cities: structuredClone(LAUNCH_CITIES),
+    serviceAreas: [],
+    categories: structuredClone(DEMO_CATEGORIES.filter(isPublicCategory)),
+    services: structuredClone(DEMO_SERVICES.filter(isPublicService)),
+    vendors: [],
+    priceOverrides: [],
+    coupons: [],
     bookings: structuredClone(INITIAL_BOOKINGS),
     bookingEvents: structuredClone(INITIAL_BOOKING_EVENTS),
     notifications: structuredClone(INITIAL_NOTIFICATIONS),
-    cmsSettings: structuredClone(INITIAL_CMS_SETTINGS),
+    cmsSettings: { ...structuredClone(INITIAL_CMS_SETTINGS), announcementText: LAUNCH_CITY_NAMES },
     waitlistEntries: [],
     contactSubmissions: [],
     version: "1.0.0",
@@ -5290,34 +4919,16 @@ function verifyRazorpayWebhookSignature({
     return false;
   }
 }
-function generateSimulatedRazorpayOrder(input) {
-  const simulatedId = `order_sim_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  return {
-    id: simulatedId,
-    entity: "order",
-    amount: Math.round(input.amountPaise),
-    amount_paid: 0,
-    amount_due: Math.round(input.amountPaise),
-    currency: "INR",
-    receipt: (input.bookingCode || input.bookingId || "rcpt_preview").slice(0, 40),
-    status: "created",
-    attempts: 0,
-    notes: {
-      bookingId: input.bookingId,
-      customerPhone: input.customerPhone || "",
-      serviceTitle: input.serviceTitle || "TankmanPro Home Service",
-      environment: "development_simulation"
-    },
-    created_at: Math.floor(Date.now() / 1e3)
-  };
-}
 
 // server.ts
 dotenv.config();
 var __filename2 = fileURLToPath2(import.meta.url);
 var __dirname2 = path2.dirname(__filename2);
 var platformDb = loadPlatformDatabase();
-var liveCities = platformDb.cities;
+var liveCities = [
+  ...platformDb.cities,
+  ...LAUNCH_CITIES.filter((city) => !platformDb.cities.some((existing) => existing.id === city.id))
+];
 var liveServiceAreas = platformDb.serviceAreas;
 var liveCategories = platformDb.categories;
 var liveServices = platformDb.services;
@@ -5351,6 +4962,16 @@ function getCurrentDatabaseSnapshot() {
 }
 function syncLiveDatabase() {
   savePlatformDatabase(getCurrentDatabaseSnapshot());
+}
+var publicCoverage = () => liveServiceAreas.filter(isLaunchArea);
+var publicPartners = () => liveVendors.filter(isRealVendor);
+var publicPrices = () => livePriceOverrides.filter((p) => !p.isDemo);
+var publicCoupons = () => liveCoupons.filter((c) => !c.isDemo);
+var PUBLIC_RAZORPAY_DISABLED = "Online payment is not configured. Select pay after service.";
+function getLiveRazorpayKeys() {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim() ?? "";
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() ?? "";
+  return keyId.startsWith("rzp_live_") && keySecret ? { keyId, keySecret } : null;
 }
 var processedRazorpayWebhookEventIds = /* @__PURE__ */ new Set();
 var activeAdminSessions = /* @__PURE__ */ new Map();
@@ -6929,18 +6550,13 @@ async function startServer() {
     });
   });
   app2.get("/api/payments/config", (_req, res) => {
-    const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
-    const isLiveKey = keyId.startsWith("rzp_live_");
-    const isTestKey = keyId.startsWith("rzp_test_");
-    const isConfigured = Boolean(keyId && keySecret);
+    const keys = getLiveRazorpayKeys();
     res.json({
       ok: true,
-      enabled: true,
-      configured: isConfigured,
-      keyId: isConfigured ? keyId : "rzp_test_tankmanpro_mock",
-      mode: isLiveKey ? "live" : isTestKey ? "test" : "simulated",
-      message: isConfigured ? `Razorpay active in ${isLiveKey ? "LIVE" : "TEST"} mode.` : "Razorpay simulated test mode active. Real payments require RAZORPAY_KEY_ID in .env."
+      enabled: Boolean(keys),
+      configured: Boolean(keys),
+      keyId: keys?.keyId ?? null,
+      mode: keys ? "live" : "disabled"
     });
   });
   app2.post("/api/payments/razorpay/create-order", async (req, res) => {
@@ -6958,13 +6574,20 @@ async function startServer() {
         res.status(400).json({ ok: false, error: "Valid amountPaise is required." });
         return;
       }
-      const keyId = (process.env.RAZORPAY_KEY_ID || "").trim();
-      const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
-      const isConfigured = Boolean(keyId && keySecret);
+      const keys = getLiveRazorpayKeys();
+      if (!keys) {
+        res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+        return;
+      }
+      const { keyId, keySecret } = keys;
       const booking = liveBookings.find(
         (b) => b.id === bookingId || b.bookingCode === bookingCode || b.bookingNumber === bookingCode
       );
-      if (isConfigured) {
+      if (!booking || booking.paymentMethod !== "razorpay_online" || booking.quoteSnapshot.finalTotalPaise !== amountPaise || booking.paymentStatus === "paid") {
+        res.status(400).json({ ok: false, error: "No matching unpaid booking for this amount." });
+        return;
+      }
+      {
         const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
         const receipt = (booking?.bookingCode || booking?.bookingNumber || `rcpt_${Date.now()}`).slice(0, 40);
         const rzpResponse = await fetch("https://api.razorpay.com/v1/orders", {
@@ -7006,29 +6629,6 @@ async function startServer() {
           keyId,
           isSimulated: false
         });
-      } else {
-        const simOrder = generateSimulatedRazorpayOrder({
-          bookingId: booking?.id || bookingId || "sim_booking",
-          bookingCode: booking?.bookingCode || bookingCode,
-          amountPaise,
-          customerName,
-          customerEmail,
-          customerPhone: customerPhone || booking?.customerPhone,
-          serviceTitle: serviceTitle || booking?.serviceTitle
-        });
-        if (booking) {
-          booking.razorpayOrderId = simOrder.id;
-          booking.paymentStatus = "created";
-        }
-        res.json({
-          ok: true,
-          orderId: simOrder.id,
-          amount: simOrder.amount,
-          currency: simOrder.currency,
-          keyId: "rzp_test_tankmanpro_mock",
-          isSimulated: true,
-          message: "Development simulation order generated. Inject RAZORPAY_KEY_ID in .env for live gateway."
-        });
       }
     } catch (err) {
       res.status(500).json({
@@ -7052,14 +6652,17 @@ async function startServer() {
       });
       return;
     }
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || "").trim();
-    const isSimulated = String(razorpay_order_id).startsWith("order_sim_");
-    if (!isSimulated && keySecret) {
+    const keys = getLiveRazorpayKeys();
+    if (!keys) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
+    {
       const isValid = verifyRazorpayPaymentSignature({
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
         signature: razorpay_signature || "",
-        secret: keySecret
+        secret: keys.keySecret
       });
       if (!isValid) {
         res.status(400).json({
@@ -7069,9 +6672,11 @@ async function startServer() {
         return;
       }
     }
-    const booking = liveBookings.find(
-      (b) => b.id === bookingId || b.bookingCode === bookingCode || b.razorpayOrderId === razorpay_order_id
-    );
+    const booking = liveBookings.find((b) => b.razorpayOrderId === razorpay_order_id && (!bookingId || b.id === bookingId) && (!bookingCode || b.bookingCode === bookingCode));
+    if (!booking) {
+      res.status(404).json({ ok: false, error: "No matching payment order." });
+      return;
+    }
     if (booking) {
       booking.paymentStatus = "paid";
       booking.paymentMethod = "razorpay_online";
@@ -7275,7 +6880,7 @@ async function startServer() {
   app2.get("/api/public/service-areas", (req, res) => {
     const pin = typeof req.query.pin === "string" ? req.query.pin.trim() : "";
     if (pin) {
-      const result = lookupPinCoverage(pin, liveCities, liveServiceAreas);
+      const result = lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage());
       res.json({
         ...result,
         isDemoData: false
@@ -7283,22 +6888,22 @@ async function startServer() {
       return;
     }
     res.json({
-      cities: liveCities.filter((c) => c.active),
-      serviceAreas: liveServiceAreas.filter((a) => a.active),
-      cmsSettings: liveCmsSettings,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
       isDemoData: false
     });
   });
   app2.get("/api/public/catalog", (req, res) => {
     const pin = typeof req.query.pin === "string" ? req.query.pin.trim() : "";
-    const pinLookup = pin ? lookupPinCoverage(pin, liveCities, liveServiceAreas) : null;
+    const pinLookup = pin ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage()) : null;
     const activeCityId = pinLookup?.serviceable ? pinLookup.city?.id : void 0;
-    const publishedCategories = liveCategories.filter((c) => c.status === "published").sort((a, b) => a.sortOrder - b.sortOrder);
-    const publishedServices = liveServices.filter((s) => s.status === "published").map((service) => {
+    const publishedCategories = liveCategories.filter(isPublicCategory).filter((c) => c.status === "published").sort((a, b) => a.sortOrder - b.sortOrder);
+    const publishedServices = liveServices.filter(isPublicService).filter((s) => s.status === "published").map((service) => {
       const primaryVariant = service.variants.find((v) => v.active) || service.variants[0];
       let startingPricePaise = primaryVariant.basePricePaise;
       let pricingMode = service.defaultPricingMode;
-      let availableInSelectedPin = true;
+      let availableInSelectedPin = Boolean(activeCityId);
       if (activeCityId && pinLookup?.serviceable) {
         pricingMode = resolveServicePricingMode(service, activeCityId);
         if (!service.supportedCityIds.includes(activeCityId)) {
@@ -7309,8 +6914,8 @@ async function startServer() {
             variantId: primaryVariant.id,
             cityId: activeCityId,
             pinCode: pinLookup.pinCode,
-            vendors: liveVendors,
-            priceOverrides: livePriceOverrides
+            vendors: publicPartners(),
+            priceOverrides: publicPrices()
           });
           if (offers.length > 0) {
             startingPricePaise = offers[0].amountPaise;
@@ -7322,7 +6927,7 @@ async function startServer() {
             service,
             variantId: primaryVariant.id,
             cityId: activeCityId,
-            priceOverrides: livePriceOverrides
+            priceOverrides: publicPrices()
           });
           if (resolved.bookable && resolved.unitPricePaise !== null) {
             startingPricePaise = resolved.unitPricePaise;
@@ -7338,7 +6943,7 @@ async function startServer() {
         availableInSelectedPin
       };
     });
-    const publicVendors = liveVendors.filter((v) => v.status === "active").map((v) => ({
+    const publicVendors = publicPartners().filter((v) => v.status === "active").map((v) => ({
       uid: v.uid,
       vendorCode: v.vendorCode,
       displayName: v.displayName,
@@ -7366,12 +6971,12 @@ async function startServer() {
     res.json({
       categories: publishedCategories,
       services: publishedServices,
-      cities: liveCities.filter((c) => c.active),
-      serviceAreas: liveServiceAreas.filter((a) => a.active),
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
       vendors: publicVendors,
-      priceOverrides: livePriceOverrides.filter((po) => po.active),
-      coupons: liveCoupons.filter((c) => c.active),
-      cmsSettings: liveCmsSettings,
+      priceOverrides: publicPrices().filter((po) => po.active),
+      coupons: publicCoupons().filter((c) => c.active),
+      cmsSettings: { ...liveCmsSettings, announcementText: LAUNCH_CITY_NAMES },
       pinResolution: pinLookup,
       isDemoData: false
     });
@@ -7380,7 +6985,7 @@ async function startServer() {
     const slug = req.params.slug;
     const pin = typeof req.query.pin === "string" ? req.query.pin.trim() : "";
     const variantIdParam = typeof req.query.variantId === "string" ? req.query.variantId.trim() : "";
-    const service = liveServices.find(
+    const service = liveServices.filter(isPublicService).find(
       (s) => (s.slug === slug || s.id === slug) && s.status === "published"
     );
     if (!service) {
@@ -7388,7 +6993,7 @@ async function startServer() {
       return;
     }
     const activeVariant = service.variants.find((v) => v.id === variantIdParam && v.active) || service.variants.find((v) => v.active);
-    const pinLookup = pin ? lookupPinCoverage(pin, liveCities, liveServiceAreas) : null;
+    const pinLookup = pin ? lookupPinCoverage(pin, LAUNCH_CITIES, publicCoverage()) : null;
     let pricingMode = service.defaultPricingMode;
     let vendorOffers = [];
     let cityPriceResolution = null;
@@ -7400,15 +7005,15 @@ async function startServer() {
           variantId: activeVariant.id,
           cityId: pinLookup.city.id,
           pinCode: pinLookup.pinCode,
-          vendors: liveVendors,
-          priceOverrides: livePriceOverrides
+          vendors: publicPartners(),
+          priceOverrides: publicPrices()
         });
       } else {
         cityPriceResolution = resolveEffectivePricePaise({
           service,
           variantId: activeVariant.id,
           cityId: pinLookup.city.id,
-          priceOverrides: livePriceOverrides
+          priceOverrides: publicPrices()
         });
       }
     }
@@ -7440,12 +7045,12 @@ async function startServer() {
         selectedVendorUid: body.selectedVendorUid ? String(body.selectedVendorUid) : void 0,
         couponCode: body.couponCode ? String(body.couponCode) : void 0
       },
-      cities: liveCities,
-      serviceAreas: liveServiceAreas,
-      services: liveServices,
-      vendors: liveVendors,
-      priceOverrides: livePriceOverrides,
-      coupons: liveCoupons,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      services: liveServices.filter(isPublicService),
+      vendors: publicPartners(),
+      priceOverrides: publicPrices(),
+      coupons: publicCoupons(),
       taxRatePercent: liveCmsSettings.defaultTaxRatePercent || 0
     });
     res.json(quote);
@@ -7457,7 +7062,7 @@ async function startServer() {
       subtotalPaise: Number(subtotalPaise || 0),
       cityId: String(cityId || ""),
       serviceId: String(serviceId || ""),
-      coupons: liveCoupons
+      coupons: publicCoupons()
     });
     res.json(result);
   });
@@ -7467,7 +7072,7 @@ async function startServer() {
     const variantId = typeof req.query.variantId === "string" ? req.query.variantId.trim() : "";
     const scheduledDate = typeof req.query.scheduledDate === "string" ? req.query.scheduledDate.trim() : new Date(Date.now() + 864e5).toISOString().slice(0, 10);
     const selectedVendorUid = typeof req.query.selectedVendorUid === "string" && req.query.selectedVendorUid.trim() ? req.query.selectedVendorUid.trim() : void 0;
-    const pinLookup = lookupPinCoverage(pinCode, liveCities, liveServiceAreas);
+    const pinLookup = lookupPinCoverage(pinCode, LAUNCH_CITIES, publicCoverage());
     if (!pinLookup.serviceable || !pinLookup.city) {
       res.json({
         serviceable: false,
@@ -7479,7 +7084,7 @@ async function startServer() {
       });
       return;
     }
-    const service = liveServices.find(
+    const service = liveServices.filter(isPublicService).find(
       (s) => (s.id === serviceId || s.slug === serviceId) && s.status === "published"
     );
     if (!service) {
@@ -7493,9 +7098,9 @@ async function startServer() {
       cityId: pinLookup.city.id,
       pinCode,
       scheduledDate,
-      vendors: liveVendors,
+      vendors: publicPartners(),
       existingBookings: liveBookings,
-      priceOverrides: livePriceOverrides,
+      priceOverrides: publicPrices(),
       selectedVendorUid
     });
     res.json({
@@ -7510,14 +7115,18 @@ async function startServer() {
   });
   app2.post("/api/bookings", (req, res) => {
     const input = req.body || {};
+    if (input.paymentMethod === "razorpay_online" && !getLiveRazorpayKeys()) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
     const result = createCustomerBookingTransaction({
       input,
-      cities: liveCities,
-      serviceAreas: liveServiceAreas,
-      services: liveServices,
-      vendors: liveVendors,
-      priceOverrides: livePriceOverrides,
-      coupons: liveCoupons,
+      cities: LAUNCH_CITIES,
+      serviceAreas: publicCoverage(),
+      services: liveServices.filter(isPublicService),
+      vendors: publicPartners(),
+      priceOverrides: publicPrices(),
+      coupons: publicCoupons(),
       existingBookings: liveBookings,
       assignmentPolicy: liveCmsSettings.defaultAssignmentPolicy || "auto_score",
       taxRatePercent: liveCmsSettings.defaultTaxRatePercent || 0,
@@ -7752,7 +7361,7 @@ async function startServer() {
   });
   const TANKMAN_HOMEPAGE_MARKDOWN = `# TankmanPro \u2014 Professional Water Tank Cleaning & Home Maintenance Services
 
-> On-demand mechanized water tank cleaning, certified electrician repairs, licensed plumbing, interior/exterior painting, carpentry, and AC service across Delhi NCR, Shahjahanpur, and Kanpur with transparent city-wise pricing.
+> On-demand mechanized water tank cleaning, certified electrician repairs, licensed plumbing, interior/exterior painting, carpentry, and AC service with service enquiries in Delhi, Shahjahanpur, Sitapur, and Bareilly.
 
 ## Immediate Contact & Machine Details
 - **Helpline / Phone:** +91 96481 75639
@@ -7774,12 +7383,10 @@ async function startServer() {
 9. **Bathroom & Tile Cleaning (cat_bathroom):** Machine scrubbing, limescale removal, grout brightening, and toilet sanitization. Starting from \u20B9499.
 10. **Fan, Floor & Home Care (cat_fan_appliances):** High-reach ceiling fan cleaning, microfiber floor buffing. Starting from \u20B9199.
 11. **Car & Bike Wash (cat_vehicle_wash):** Doorstep foam wash, exterior wax, interior vacuuming. Starting from \u20B9199.
-12. **Beedare Skin & Aesthetics (cat_aesthetics):** At-home professional chemical peels, Dermapen rejuvenation, aesthetic salon care. Starting from \u20B91499.
 
-## Verified Service Locations
-- **Delhi NCR:** 110001\u2013110096, Noida, Gurgaon
-- **Shahjahanpur:** 242001 and surrounding sectors
-- **Kanpur:** 208001\u2013208027
+## Service enquiries
+${LAUNCH_CITY_NAMES}
+Contact TankmanPro to confirm coverage for your PIN code.
 
 ## Machine-Readable Resources
 - [llms.txt](https://wheat-wallaby-789247.hostingersite.com/llms.txt): Agent discovery document
@@ -7889,6 +7496,8 @@ Sitemap: https://wheat-wallaby-789247.hostingersite.com/sitemap.xml
     "/",
     "",
     "/services",
+    "/service-areas",
+    "/how-it-works",
     "/booking",
     "/checkout",
     "/about",

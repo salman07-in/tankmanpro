@@ -15,7 +15,7 @@
 ## 2. Core Service Offerings & Pricing Rules
 Pricing is calculated deterministically in integer Indian Paise (1 INR = 100 paise) following strict precedence:
 1. Vendor Approved Override
-2. City Override (Delhi, Shahjahanpur, Kanpur)
+2. City Override (Delhi, Shahjahanpur, Sitapur, Bareilly)
 3. Base Catalog Price
 
 ### Master Categories (12 Categories, 110 Bookable Variants):
@@ -30,7 +30,6 @@ Pricing is calculated deterministically in integer Indian Paise (1 INR = 100 pai
 9. Bathroom & Tile Cleaning (cat_bathroom): Machine floor buffing, grout descaling, toilet bowl sanitization.
 10. Fan, Floor & Home Care (cat_fan_appliances): High-reach ceiling fan degreasing, balcony floor machine scrubbing.
 11. Car & Bike Wash (cat_vehicle_wash): Hatchback, sedan, SUV doorstep foam wash and interior vacuum.
-12. Beedare Skin & Aesthetics (cat_aesthetics): Aesthetic skin peels, Dermapen rejuvenation, salon aesthetics.
 
 ## 3. Public API Endpoints
 - `GET /api/public/catalog`: Returns categories, services, and base prices

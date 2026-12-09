@@ -2,7 +2,7 @@
 
 > TankmanPro is an on-demand mechanized water tank cleaning and professional home maintenance platform in India with upfront city-wise pricing, certified technicians, and automated dispatch across verified 6-digit PIN codes.
 
-TankmanPro operates across Delhi NCR, Shahjahanpur, and Kanpur. We deliver 4-stage scientific water tank cleaning (sludge dewatering, high-pressure rotary scrubbing, vacuum extraction, and UV antibacterial treatment), certified electrician repairs (53 variants), licensed plumbing (18 variants), interior/exterior painting, carpentry, AC service and repair, and sofa/carpet sanitization.
+TankmanPro takes service enquiries in Delhi, Shahjahanpur, Sitapur, and Bareilly. Contact the team for PIN-level availability. We deliver 4-stage scientific water tank cleaning (sludge dewatering, high-pressure rotary scrubbing, vacuum extraction, and UV antibacterial treatment), certified electrician repairs (53 variants), licensed plumbing (18 variants), interior/exterior painting, carpentry, AC service and repair, and sofa/carpet sanitization.
 
 ## Core Pages
 - [Home](https://wheat-wallaby-789247.hostingersite.com/): Instant booking portal, pincode serviceability checker, and specialist selection
@@ -20,13 +20,12 @@ TankmanPro operates across Delhi NCR, Shahjahanpur, and Kanpur. We deliver 4-sta
 - [Sofa & Carpet Cleaning](https://wheat-wallaby-789247.hostingersite.com/services#cat_sofa_mattress): Deep extraction vacuuming and shampooing starting at ₹399
 - [Painter & Wall Care](https://wheat-wallaby-789247.hostingersite.com/services#cat_painter): Interior/exterior painting and waterproofing starting at ₹499
 - [Carpenter Services](https://wheat-wallaby-789247.hostingersite.com/services#cat_carpenter): Locks, hinges, furniture assembly, and fittings starting at ₹149
-- [Beedare Salon & Aesthetics](https://wheat-wallaby-789247.hostingersite.com/services#cat_aesthetics): At-home chemical peels, Dermapen, and rejuvenation starting at ₹1499
 
 ## Machine Contact & Details
 - Telephone: +91 96481 75639
 - WhatsApp: https://wa.me/919648175639
 - Email: support@tankmanpro.com
-- Coverage: Delhi NCR, Shahjahanpur (242001), Kanpur (208001), and surrounding regions
+- Coverage: Delhi, Shahjahanpur, Sitapur, and Bareilly. Contact TankmanPro for PIN-level availability.
 
 ## Optional
 - [Full LLM Context](https://wheat-wallaby-789247.hostingersite.com/llms-full.txt): Complete technical documentation, API endpoints, schema structures, and business rules for AI agents
