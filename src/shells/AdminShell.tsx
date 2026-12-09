@@ -1,3 +1,4 @@
+import { downloadServiceReceipt } from '../lib/customerReceipt.ts';
 import type { ServiceRequest, ServiceRequestStatus } from '../types/domain.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -188,6 +189,14 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [cmsSettings, setCmsSettings] = useState<CmsSettings | null>(null);
   const [serviceRequests, setServiceRequests] = useState<Array<Omit<ServiceRequest, 'trackingCode' | 'idempotencyKey'>>>([]);
+  const [collectedMethod, setCollectedMethod] = useState('cash');
+  const [confirmCollection, setConfirmCollection] = useState(false);
+  const [recordingCollection, setRecordingCollection] = useState(false);
+  const [schedulingEnabled, setSchedulingEnabled] = useState(false);
+  useEffect(() => {
+    fetch('/api/config/status').then(r=>r.json()).then(data=>setSchedulingEnabled(data.adminRequestSchedulingEnabled===true)).catch(()=>{});
+  }, []);
+  const [schedulingRequest, setSchedulingRequest] = useState('');
   const [updatingRequest, setUpdatingRequest] = useState<string | null>(null);
   const [waitlistEntries, setWaitlistEntries] = useState<WaitlistEntry[]>([]);
   const [isLoadingState, setIsLoadingState] = useState(false);
@@ -1992,7 +2001,55 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                   </div>
                   <div>{request.customerName} · <a href={`tel:+91${request.phone}`} className="text-teal-700 underline">{request.phone}</a></div>
                   <div className="text-slate-600">Requested {new Date(request.createdAtIso).toLocaleString('en-IN')}{request.preferredDate ? ` · Preferred date ${request.preferredDate}` : ''}</div>
+                  {request.packageName && <p>Package: {request.packageName}</p>}
+                  {!!request.addonNames?.length && <p>Add-ons: {request.addonNames.join(', ')}</p>}
+                  <a className="text-teal-700 underline" target="_blank" rel="noreferrer"
+                    href={buildWhatsAppLink(request.phone, `Hi ${request.customerName}, this is TankmanPro. We received your request for ${request.serviceTitle} in ${request.cityName} (PIN ${request.pinCode}). We will confirm availability, pricing and a suitable appointment before booking. No payment was collected.`)}>Open WhatsApp draft</a>
                   {request.details && <p className="whitespace-pre-wrap break-words">{request.details}</p>}
+                  {request.status === 'contacted' && schedulingEnabled && (
+                    <details className="border rounded-lg p-3" open={schedulingRequest === request.id ? true : undefined}>
+                      <summary className="font-semibold cursor-pointer">Schedule with verified price and availability</summary>
+                      <form className="grid sm:grid-cols-2 gap-3 pt-3" onSubmit={async event => {
+                        event.preventDefault(); const values = new FormData(event.currentTarget);
+                        setSchedulingRequest(request.id); setUpdatingRequest(request.id);
+                        try {
+                          const result = await adminFetch(`/api/admin/service-requests/${request.id}/schedule`, { method:'POST',
+                            body: JSON.stringify({ vendorUid:values.get('vendorUid'), variantId:values.get('variantId'),
+                              addressLine:values.get('addressLine'), scheduledDate:values.get('scheduledDate'), timeWindow:values.get('timeWindow'),
+                              approvedAmountPaise:Math.round(Number(values.get('amount'))*100), unitCount:Number(values.get('unitCount')),
+                              tankCapacityLitres:values.get('tankCapacityLitres'), customerApproved:values.get('customerApproved')==='on' }) });
+                          setServiceRequests(items=>items.map(item=>item.id===request.id?result.request:item));
+                          showToast('success',`Appointment scheduled: ${result.bookingNumber}`); await loadAdminState();
+                        } catch (error) {
+                          showToast('error',error instanceof Error?error.message:'Could not schedule the appointment.');
+                        } finally { setUpdatingRequest(null); }
+                      }}>
+                        <label>Package <select name="variantId" className="block border p-2 rounded w-full" required defaultValue={request.variantId || ''}>
+                          <option value="">Choose the confirmed package</option>
+                          {services.find(item=>item.id===request.serviceId)?.variants.filter(item=>item.active).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select></label>
+                        <label>Partner <select name="vendorUid" className="block border p-2 rounded w-full" required>
+                          <option value="">Choose an eligible partner</option>
+                          {vendors.filter(v=>!v.isDemo && v.status==='active' && v.supportedCityIds.includes(request.cityId)
+                            && v.supportedAreaPins.includes(request.pinCode) && v.supportedServiceIds.includes(request.serviceId))
+                            .map(v=><option key={v.uid} value={v.uid}>{v.displayName}</option>)}
+                        </select></label>
+                        <label>Confirmed date <input required name="scheduledDate" type="date" className="block border p-2 rounded w-full" defaultValue={request.preferredDate}/></label>
+                        <label>Slot <select required name="timeWindow" className="block border p-2 rounded w-full">
+                          <option value="">Choose the confirmed slot</option>
+                          {['09:00 AM – 11:00 AM','12:00 PM – 02:00 PM','03:30 PM – 05:30 PM','05:30 PM – 07:30 PM'].map(slot=><option key={slot}>{slot}</option>)}
+                        </select></label>
+                        <label>Approved total (₹) <input required name="amount" min="0.01" step="0.01" type="number" className="block border p-2 rounded w-full" /></label>
+                        <label>Units <input required name="unitCount" defaultValue="1" min="1" max="20" type="number" className="block border p-2 rounded w-full"/></label>
+                        {services.find(item=>item.id===request.serviceId)?.bookingRequirements?.requireTankCapacity && (
+                          <label>Tank capacity <input required name="tankCapacityLitres" maxLength={50} placeholder="e.g. 500 litres" className="block border p-2 rounded w-full"/></label>
+                        )}
+                        <label className="sm:col-span-2">Verified service address <input required name="addressLine" minLength={5} maxLength={240} className="block border p-2 rounded w-full"/></label>
+                        <label className="sm:col-span-2 flex gap-2"><input type="checkbox" name="customerApproved" required />The customer agreed to the address, date, service, exact amount and pay after service.</label>
+                        <button type="submit" className="border rounded px-3 py-2" disabled={Boolean(updatingRequest)}>Confirm and assign appointment</button>
+                      </form>
+                    </details>
+                  )}
                   {['pending','contacted'].includes(request.status) && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {([request.status === 'pending' ? 'contacted' : 'closed', 'cancelled'] as ServiceRequestStatus[]).map(status => (
@@ -2332,6 +2389,36 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {selectedBooking.status === 'completed' && selectedBooking.paymentMethod === 'pay_after_service' && (
+                        <div className="border rounded-xl p-4 space-y-2 text-sm">
+                          {selectedBooking.servicePaymentReceipt ? (
+                            <button type="button" className="underline" onClick={() => downloadServiceReceipt(selectedBooking)}>Download recorded payment receipt</button>
+                          ) : (
+                            <>
+                              <p className="font-semibold">Record payment only after receiving the full {formatPaiseToInr((selectedBooking.priceSnapshot || selectedBooking.quoteSnapshot).finalTotalPaise)}.</p>
+                              <label>Payment method
+                                <select className="ml-2 border rounded px-2 py-1" value={collectedMethod} onChange={event=>setCollectedMethod(event.target.value)}>
+                                  <option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="other">Other</option>
+                                </select>
+                              </label>
+                              <label className="flex gap-2"><input type="checkbox" checked={confirmCollection} onChange={event=>setConfirmCollection(event.target.checked)} />I received the full amount</label>
+                              <button type="button" className="border rounded-lg px-3 py-1.5" disabled={!confirmCollection || recordingCollection}
+                                onClick={async () => {
+                                  setRecordingCollection(true);
+                                  try {
+                                    await adminFetch(`/api/admin/bookings/${selectedBooking.id}/record-payment`, { method:'POST',
+                                      body:JSON.stringify({ confirmedCollected:true, method:collectedMethod,
+                                        amountPaise:(selectedBooking.priceSnapshot || selectedBooking.quoteSnapshot).finalTotalPaise }) });
+                                    setConfirmCollection(false); await loadAdminState(); showToast('success','Payment recorded and receipt ready.');
+                                  } catch (err) {
+                                    showToast('error', err instanceof Error ? err.message : 'Could not record the payment.');
+                                  } finally { setRecordingCollection(false); }
+                                }}>Record payment received</button>
+                            </>
+                          )}
+                        </div>
+                      )}
 
                       {/* 1-Click WhatsApp Direct Dispatch Center */}
                       <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-emerald-200/80 space-y-3">

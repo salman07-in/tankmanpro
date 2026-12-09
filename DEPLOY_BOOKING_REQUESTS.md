@@ -24,3 +24,45 @@ After deployment:
 - Confirm /api/config/status still reports onlineBookingEnabled=false.
 - Verify intended test requests are visible to an authorized administrator, then
   separately confirm actual availability/prices over the normal operational workflow.
+
+## Phase 1 additions
+
+1. **Phone OTP (off by default).** In the existing Firebase project, enable the
+   Phone provider and the approved SMS regions, verify billing/quota requirements,
+   and authorize the real staging and live domains. Use Firebase's fictional/test
+   phone numbers on staging, then test the reCAPTCHA and SMS journey before setting
+   ENABLE_CUSTOMER_PHONE_OTP=true on production. The server validates the ID token
+   through Identity Platform before issuing a short customer session. No Google or
+   Firebase configuration changes are made by this branch.
+2. **Saved locations.** Customers own their saved-address records. A saved city and
+   PIN can prefill a request; full street details are only applied at actual checkout
+   after the customer selects an address. These records are stored in the private
+   authoritative database, not public catalogue or Firebase mirrors. Verify
+   the database volume, backup/restore, retention and access practices before
+   collecting production addresses.
+3. **Requests and prices.** Customers choose actual published packages and available
+   add-ons. Prices are shown only when the existing quote engine has a verified
+   price for the selected PIN, city and package. Otherwise the request can proceed
+   without promising a price or collecting money.
+4. **Staff scheduling (off by default).** After the customer approves the exact
+   price and appointment, a staff member can convert a contacted request only
+   if an eligible partner has capacity at the verified PIN and requested slot.
+   Enable ENABLE_ADMIN_REQUEST_SCHEDULING=true only after an authorized admin and
+   real partners, PIN coverage, tariffs and the production database are verified.
+   This does not enable customer instant checkout (ENABLE_ONLINE_BOOKING stays off).
+5. **Pay after service.** Job completion does not mark the payment as received.
+   An admin explicitly records the full amount and actual payment method after
+   receiving it. A customer can download an itemized payment receipt under My
+   Bookings after verification. It is neither a GST tax invoice nor an online
+   payment. Do not call it a tax invoice without the business tax setup and
+   invoice compliance review.
+6. **WhatsApp.** Drafts open in WhatsApp for a staff member/customer to review and
+   send. This release does not send automated messages. Automatic confirmations
+   would require a verified WhatsApp Business number, API access, approved
+   template/opt-in handling, and delivery monitoring.
+
+The isolated Phase 1 end-to-end test intercepts the Identity Platform endpoint with
+a local fake provider, disables all server outbound network calls, and exercises
+two customer accounts, independent address access, logout, booking and receipt
+persistence, and staff scheduling. This does not verify real Firebase SMS delivery,
+browser reCAPTCHA or any production provider/identity configuration.

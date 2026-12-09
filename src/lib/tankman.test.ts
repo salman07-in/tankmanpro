@@ -1,3 +1,4 @@
+import { serviceReceiptHtml } from './customerReceipt.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -747,8 +748,17 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
   assert.ok(customerMsg.includes('TMP-2026-1001'));
   assert.ok(customerMsg.includes('Mechanized Water Tank Cleaning'));
   assert.ok(customerMsg.includes('Salman Khan'));
-  assert.ok(customerMsg.includes('https://tankmanpro.com/track?bookingCode=TMP-2026-1001'));
+  assert.ok(customerMsg.includes('https://tankmanpro.com/account/bookings'));
 
+  assert.equal(serviceReceiptHtml(sampleBooking), null, 'Unpaid booking cannot produce a receipt');
+  const receipt = serviceReceiptHtml({ ...sampleBooking, status:'completed', paymentMethod:'pay_after_service',
+    paymentStatus:'paid', customerName:'<Customer>', servicePaymentReceipt:{
+      reference:'RCPT-FIXTURE', receivedAtIso:'2026-10-23T10:00:00.000Z', method:'cash', amountPaise:59900,
+    } });
+  assert.ok(receipt?.includes('Not a GST tax invoice'));
+  assert.ok(receipt?.includes('&lt;Customer&gt;'));
+  assert.ok(receipt?.includes('Amount received'));
+  assert.ok(!receipt?.includes('<Customer>'));
   // 4. Vendor Dispatch Template
   const vendorDispatchMsg = buildVendorDispatchWhatsApp(
     sampleBooking,
@@ -770,8 +780,9 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
 
   // 6. Job Completed Template
   const completedMsg = buildCustomerJobCompletedWhatsApp(sampleBooking, 'https://tankmanpro.com');
-  assert.ok(completedMsg.includes('SERVICE COMPLETED'));
-  assert.ok(completedMsg.includes('7-Day TankmanPro Service Guarantee'));
+  assert.ok(completedMsg.includes('Booking received'));
+  assert.ok(completedMsg.includes('wait for the team to confirm'));
+  assert.ok(!completedMsg.includes('invoice'));
 });
 
 test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP card, and HTML structured data', () => {

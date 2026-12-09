@@ -15,6 +15,7 @@ import type {
   BookingEvent,
   Category,
   City,
+  CustomerProfile,
   CmsSettings,
   Coupon,
   PortalNotification,
@@ -61,6 +62,7 @@ export interface PlatformDatabase {
   cmsSettings: CmsSettings;
   waitlistEntries: WaitlistEntry[];
   serviceRequests?: ServiceRequest[];
+  customerProfiles?: CustomerProfile[];
   contactSubmissions: Array<{
     id: string;
     name: string;
@@ -92,6 +94,7 @@ function createInitialDatabase(): PlatformDatabase {
     waitlistEntries: [],
     contactSubmissions: [],
     serviceRequests: [],
+    customerProfiles: [],
     version: '1.0.0',
     updatedAtIso: new Date().toISOString(),
   };

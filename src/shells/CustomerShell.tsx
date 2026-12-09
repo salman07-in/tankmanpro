@@ -1,3 +1,5 @@
+import { CustomerAccountPanel, customerApi, getCustomerSession } from '../components/CustomerAccountPanel.tsx';
+import { downloadServiceReceipt } from '../lib/customerReceipt.ts';
 import { ServiceRequestForm } from '../components/ServiceRequestForm.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -180,6 +182,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   });
   const [customerEmail, setCustomerEmail] = useState('');
   const [addressLine, setAddressLine] = useState('');
+  const [savedCheckoutAddresses, setSavedCheckoutAddresses] = useState<import('../types/domain.ts').CustomerAddress[]>([]);
+  useEffect(() => {
+    let active = true;
+    if (internalPath === '/checkout' && getCustomerSession()) {
+      customerApi('/api/customer/profile').then(data => { if (active) setSavedCheckoutAddresses(data.addresses); }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [internalPath]);
   const [landmark, setLandmark] = useState('');
   const [customerNotes, setCustomerNotes] = useState('');
   const [tankCapacityLitres, setTankCapacityLitres] = useState('500 L – 1000 L');
@@ -706,9 +716,10 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
     setIsSubmittingBooking(true);
     try {
+      const session = getCustomerSession();
       const response = await fetch('/api/bookings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.token}` } : {}) },
         body: JSON.stringify({
           idempotencyKey: checkoutIdempotencyKey,
           customerName: customerName.trim(),
@@ -3357,6 +3368,18 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {savedCheckoutAddresses.filter(item => item.pinCode === pinLookup.pinCode && item.cityId === pinLookup.city?.id).length > 0 && (
+                        <label className="block text-xs font-semibold">Use a saved address
+                          <select className="w-full border rounded-lg p-2 mt-1" defaultValue="" onChange={event => {
+                            const address = savedCheckoutAddresses.find(item => item.id === event.target.value);
+                            if (address) { setAddressLine(address.addressLine); setLandmark(address.landmark || ''); }
+                          }}>
+                            <option value="">Enter a different address</option>
+                            {savedCheckoutAddresses.filter(item => item.pinCode === pinLookup.pinCode && item.cityId === pinLookup.city?.id).map(item =>
+                              <option key={item.id} value={item.id}>{item.label}</option>)}
+                          </select>
+                        </label>
+                      )}
                       <div>
                         <label
                           htmlFor="chk-landmark"
@@ -3910,131 +3933,12 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           </div>
         )}
 
-        {/* ======================== 10. CUSTOMER AUTH (`/login`, `/register`, `/forgot-password`) ======================== */}
-        {(internalPath === '/login' ||
-          internalPath === '/register' ||
-          internalPath === '/forgot-password') && (
-          <div className="max-w-md mx-auto px-4 py-12">
-            <div className="bg-white border border-slate-200 rounded-xl p-8 space-y-5">
-              <div className="flex items-center gap-2 text-xs text-teal-700 font-semibold">
-                <User className="w-4 h-4" />
-                <span>Customer Account Portal</span>
-              </div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                {internalPath === '/register'
-                  ? 'Create Customer Account'
-                  : internalPath === '/forgot-password'
-                    ? 'Reset Customer Password'
-                    : 'Customer Sign In'}
-              </h1>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Manage your saved addresses, view service bookings, and download invoices. Public
-                registration creates a standard Customer profile only.
-              </p>
-
-              {authFeedback && (
-                <div
-                  role="status"
-                  className="p-3.5 rounded-lg bg-teal-50 border border-teal-200 text-xs text-slate-800"
-                >
-                  {authFeedback}
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!authEmail.trim()) {
-                    setAuthFeedback('Please enter a valid email address.');
-                    return;
-                  }
-                  setAuthFeedback(
-                    'Online account sign-in is not available. Contact TankmanPro for booking assistance.'
-                  );
-                }}
-                className="space-y-4"
-              >
-                <div>
-                  <label
-                    htmlFor="cust-auth-email"
-                    className="block text-xs font-semibold text-slate-700 mb-1"
-                  >
-                    Email Address
-                  </label>
-                  <input
-                    id="cust-auth-email"
-                    type="email"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="customer@example.com"
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg"
-                  />
-                </div>
-                {internalPath !== '/forgot-password' && (
-                  <div>
-                    <label
-                      htmlFor="cust-auth-pass"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      Password
-                    </label>
-                    <input
-                      id="cust-auth-pass"
-                      type="password"
-                      value={authPassword}
-                      onChange={(e) => setAuthPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  className="w-full py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg cursor-pointer"
-                >
-                  {internalPath === '/register'
-                    ? 'Register Customer Account'
-                    : internalPath === '/forgot-password'
-                      ? 'Send Password Reset Link'
-                      : 'Sign In'}
-                </button>
-              </form>
-
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-teal-700 font-medium">
-                {internalPath !== '/login' && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('/login')}
-                    className="hover:underline cursor-pointer"
-                  >
-                    Back to Sign In
-                  </button>
-                )}
-                {internalPath === '/login' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('/register')}
-                      className="hover:underline cursor-pointer"
-                    >
-                      Create Account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('/forgot-password')}
-                      className="hover:underline cursor-pointer"
-                    >
-                      Forgot Password?
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+        {(['/login', '/register', '/forgot-password', '/account/addresses'].includes(internalPath)) && (
+          <CustomerAccountPanel cities={DEMO_CITIES} />
         )}
 
         {/* ======================== 11. CUSTOMER ACCOUNT (`/account*`) ======================== */}
-        {internalPath.startsWith('/account') && (
+        {internalPath.startsWith('/account') && internalPath !== '/account/addresses' && (
           <div className="max-w-[1140px] mx-auto px-4 sm:px-6 py-10 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
               <div>
@@ -4278,6 +4182,10 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                         })()}
                       </div>
 
+                      {booking.status === 'completed' && booking.paymentStatus === 'paid' && booking.servicePaymentReceipt && (
+                        <button type="button" className="border rounded-lg px-3 py-2 text-sm font-semibold"
+                          onClick={() => downloadServiceReceipt(booking)}>Download itemized payment receipt</button>
+                      )}
                       {/* Audit Event Timeline */}
                       {events.length > 0 && (
                         <div className="pt-2 space-y-1.5">

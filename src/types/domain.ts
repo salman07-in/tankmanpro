@@ -439,6 +439,7 @@ export interface Booking {
   subStatus?: BookingSubStatus;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  servicePaymentReceipt?: ServicePaymentReceipt;
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   assignmentMode?: AssignmentPolicy;
@@ -505,15 +506,20 @@ export interface CmsSettings {
   updatedAtIso: string;
 }
 
-export type ServiceRequestStatus = 'pending' | 'contacted' | 'closed' | 'cancelled';
+export type ServiceRequestStatus = 'pending' | 'contacted' | 'scheduled' | 'closed' | 'cancelled';
 export interface ServiceRequest {
   id: string;
+  bookingId?: string;
   trackingCode: string;
   idempotencyKey: string;
   cityId: string;
   cityName: string;
   serviceId: string;
   serviceTitle: string;
+  variantId?: string;
+  packageName?: string;
+  addonIds?: string[];
+  addonNames?: string[];
   pinCode: string;
   customerName: string;
   phone: string;
@@ -522,4 +528,24 @@ export interface ServiceRequest {
   status: ServiceRequestStatus;
   createdAtIso: string;
   updatedAtIso: string;
+}
+
+export interface CustomerAddress {
+  id: string;
+  label: string;
+  cityId: string;
+  pinCode: string;
+  addressLine: string;
+  landmark?: string;
+  updatedAtIso: string;
+}
+export interface CustomerProfile {
+  uid: string;
+  addresses: CustomerAddress[];
+}
+export interface ServicePaymentReceipt {
+  reference: string;
+  receivedAtIso: string;
+  amountPaise: number;
+  method: 'cash' | 'upi' | 'card' | 'other';
 }
