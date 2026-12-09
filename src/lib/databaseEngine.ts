@@ -41,7 +41,9 @@ const __dirname = path.dirname(__filename);
 
 // Primary Storage Directory and Filepath
 export const DATA_DIR = path.resolve(__dirname, '../data');
-export const DB_FILE_PATH = path.resolve(DATA_DIR, 'tankman_production_db.json');
+export const DB_FILE_PATH = process.env.TANKMAN_DB_FILE
+  ? path.resolve(process.env.TANKMAN_DB_FILE)
+  : path.resolve(DATA_DIR, 'tankman_production_db.json');
 
 
 export interface PlatformDatabase {
@@ -98,8 +100,9 @@ function createInitialDatabase(): PlatformDatabase {
  */
 export function loadPlatformDatabase(): PlatformDatabase {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    const directory = path.dirname(DB_FILE_PATH);
+    if (!fs.existsSync(directory)) {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     }
 
     if (fs.existsSync(DB_FILE_PATH)) {
@@ -111,14 +114,15 @@ export function loadPlatformDatabase(): PlatformDatabase {
         );
         return parsed;
       }
+      throw new Error('Invalid existing database schema');
     }
   } catch (err) {
-    console.warn('[DatabaseEngine] Error reading existing DB file, re-initializing fresh database:', err);
+    throw new Error('Existing database could not be read; it was not modified.', { cause: err });
   }
 
   // Create & persist new database
   const freshDb = createInitialDatabase();
-  savePlatformDatabase(freshDb);
+  if (!savePlatformDatabase(freshDb)) throw new Error('Could not initialize the local database.');
   console.log('[DatabaseEngine] Initialized and saved fresh platform database.');
   return freshDb;
 }
@@ -132,7 +136,7 @@ export function savePlatformDatabase(database: PlatformDatabase): boolean {
     const tempPath = `${DB_FILE_PATH}.tmp_${Date.now()}`;
     const serialized = JSON.stringify(database, null, 2);
 
-    fs.writeFileSync(tempPath, serialized, 'utf-8');
+    fs.writeFileSync(tempPath, serialized, { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(tempPath, DB_FILE_PATH);
     return true;
   } catch (err) {
@@ -144,24 +148,34 @@ export function savePlatformDatabase(database: PlatformDatabase): boolean {
 /**
  * Non-blocking Cloud Firestore Sync helper
  */
-export async function mirrorToFirestore(collectionName: string, docId: string, payload: any): Promise<void> {
+export async function mirrorToFirestore(collectionName: string, docId: string, payload: any): Promise<boolean> {
+  if (process.env.FIRESTORE_MIRROR === 'false') return false;
+  // Browser Firebase SDK permissions determine whether the mirror can be written.
   try {
     const docRef = doc(db, collectionName, docId);
-    await setDoc(docRef, JSON.parse(JSON.stringify(payload)), { merge: true });
+    const record = JSON.parse(JSON.stringify(payload));
+    if (collectionName === 'bookings') delete record.customerAccessCode;
+    if (collectionName === 'vendors') {
+      delete record.password;
+      delete record.passwordHash;
+    }
+    await Promise.race([
+      setDoc(docRef, record, { merge: true }),
+      new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Mirror timed out')), 5000); timer.unref(); }),
+    ]);
+    return true;
   } catch {
-    // Cloud Firestore mirror runs optimistically without blocking the main event loop
+    console.warn(`[DatabaseEngine] Firestore mirror for ${collectionName} did not complete; local disk remains authoritative.`);
+    return false;
   }
 }
 
-/**
- * Non-blocking Cloud Firestore Delete helper
- */
 export async function deleteFromFirestore(collectionName: string, docId: string): Promise<void> {
+  if (process.env.FIRESTORE_MIRROR === 'false') return;
   try {
-    const docRef = doc(db, collectionName, docId);
-    await deleteDoc(docRef);
+    await deleteDoc(doc(db, collectionName, docId));
   } catch {
-    // Silent failover
+    console.warn(`[DatabaseEngine] Firestore mirror deletion for ${collectionName} did not complete.`);
   }
 }
 

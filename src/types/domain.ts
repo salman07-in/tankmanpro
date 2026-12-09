@@ -244,6 +244,7 @@ export interface Vendor {
   commissionPercent?: number;
   kycNotes?: string;
   password?: string;
+  passwordHash?: string;
   passwordResetRequestedAtIso?: string;
   createdAtIso?: string;
   updatedAtIso?: string;
@@ -400,6 +401,7 @@ export interface Booking {
   id: string;
   bookingNumber: string;
   bookingCode?: string;
+  customerAccessCode?: string;
   idempotencyKey?: string;
   customerUid: string;
   customerName: string;

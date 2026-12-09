@@ -79,6 +79,7 @@ export function sanitizeBookingForVendorView(
     return null;
   }
 
+  const { customerAccessCode, idempotencyKey, ...vendorBooking } = booking;
   const piiRevealed =
     booking.status === 'vendor_accepted' ||
     booking.status === 'in_progress' ||
@@ -86,13 +87,16 @@ export function sanitizeBookingForVendorView(
 
   if (piiRevealed) {
     return {
-      ...booking,
+      ...vendorBooking,
       piiRevealed: true,
     };
   }
 
   return {
-    ...booking,
+    ...vendorBooking,
+    customerUid: '',
+    customerName: 'Customer details locked',
+    customerNotes: undefined,
     customerPhone: maskCustomerPhone(booking.customerPhone),
     customerEmail: undefined,
     addressLine: `${booking.zoneLabel} (Full street/flat address unlocked upon accepting job)`,

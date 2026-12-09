@@ -503,20 +503,11 @@ export function selectVendorByDispatchPolicy(params: {
  * Generates a unique human-readable Booking Code (e.g. TMP-2026-1008).
  */
 export function generateUniqueBookingCode(existingBookings: Booking[]): string {
-  let maxNumber = 1000;
-  for (const b of existingBookings) {
-    const code = b.bookingCode || b.bookingNumber;
-    if (code) {
-      const match = code.match(/(\d+)$/);
-      if (match) {
-        const num = parseInt(match[1], 10);
-        if (!Number.isNaN(num) && num > maxNumber) {
-          maxNumber = num;
-        }
-      }
-    }
-  }
-  return `TMP-2026-${maxNumber + 1}`;
+  let code: string;
+  do {
+    code = `TMP-${new Date().getUTCFullYear()}-${globalThis.crypto.randomUUID().replace(/-/g, '').toUpperCase()}`;
+  } while (existingBookings.some(booking => (booking.bookingCode || booking.bookingNumber) === code));
+  return code;
 }
 
 /**
@@ -788,7 +779,7 @@ export function createCustomerBookingTransaction(params: {
     requirementParts.length > 0 ? requirementParts.join(' · ') : undefined;
 
   const bookingCode = generateUniqueBookingCode(existingBookings);
-  const bookingId = `bk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const bookingId = `bk_${globalThis.crypto.randomUUID()}`;
 
   // Payment status is recorded strictly separately from job status
   const paymentMethod: PaymentMethod = input.paymentMethod || 'pay_after_service';
@@ -820,6 +811,7 @@ export function createCustomerBookingTransaction(params: {
     id: bookingId,
     bookingNumber: bookingCode,
     bookingCode,
+    customerAccessCode: `TRACK-${globalThis.crypto.randomUUID().replace(/-/g, "").toUpperCase()}`,
     idempotencyKey: input.idempotencyKey,
     customerUid: input.customerUid || `cust_${customerPhoneClean}`,
     customerName,

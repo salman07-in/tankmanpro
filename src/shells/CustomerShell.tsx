@@ -117,6 +117,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     []
   );
   const [DEMO_COUPONS, setLiveCoupons] = useState<Coupon[]>([]);
+  const [onlineBookingEnabled, setOnlineBookingEnabled] = useState(false);
   const [onlinePaymentsAvailable, setOnlinePaymentsAvailable] = useState(false);
   const [liveCmsSettings, setLiveCmsSettings] = useState<CmsSettings | null>(null);
 
@@ -204,7 +205,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   const [lookupPhoneInput, setLookupPhoneInput] = useState(() => {
     return localStorage.getItem('tankman_customer_phone') || '';
   });
-  const [lookupCodeInput, setLookupCodeInput] = useState('');
+  const [lookupCodeInput, setLookupCodeInput] = useState(() => localStorage.getItem('tankman_latest_tracking_code') || '');
   const [isLoadingCustomerBookings, setIsLoadingCustomerBookings] = useState(false);
   const [cancellingBookingId, setCancellingBookingId] = useState<string | null>(null);
   const [cancelReasonInput, setCancelReasonInput] = useState('');
@@ -272,6 +273,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
   useEffect(() => {
     refreshPublicCatalog(pinInput);
+    fetch('/api/config/status').then(r => r.json()).then(data => {
+      setOnlineBookingEnabled(data.onlineBookingEnabled === true);
+    }).catch(() => setOnlineBookingEnabled(false));
     fetch('/api/payments/config').then(r => r.json()).then(data => {
       setOnlinePaymentsAvailable(data.enabled === true && data.mode === 'live');
     }).catch(() => setOnlinePaymentsAvailable(false));
@@ -608,7 +612,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     async (overridePhone?: string, overrideCode?: string) => {
       setIsLoadingCustomerBookings(true);
       try {
-        const storedIdsRaw = localStorage.getItem('tankman_customer_booking_ids') || '';
         const phoneToQuery = (
           overridePhone !== undefined ? overridePhone : lookupPhoneInput
         )
@@ -618,12 +621,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           overrideCode !== undefined ? overrideCode : lookupCodeInput
         ).trim();
 
-        const qs = new URLSearchParams();
-        if (storedIdsRaw) qs.set('ids', storedIdsRaw);
-        if (phoneToQuery.length === 10) qs.set('phone', phoneToQuery);
-        if (codeToQuery) qs.set('bookingCode', codeToQuery);
-
-        const res = await fetch(`/api/customer/bookings?${qs.toString()}`);
+        if (phoneToQuery.length !== 10 || !codeToQuery) {
+          setCustomerBookings([]);
+          return;
+        }
+        const res = await fetch('/api/customer/bookings/lookup', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phone: phoneToQuery, bookingCode: codeToQuery }),
+        });
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data.bookings)) {
@@ -820,21 +825,12 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
         duplicatePrevented: data.duplicatePrevented,
       });
 
-      // Persist in localStorage so /account/bookings automatically displays this customer's bookings
+      // The private tracking code is shown only in the customer's confirmation.
       localStorage.setItem('tankman_customer_phone', cleanPhone);
       setLookupPhoneInput(cleanPhone);
-      const existingIds = (
-        localStorage.getItem('tankman_customer_booking_ids') || ''
-      )
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (!existingIds.includes(finalBooking.id)) {
-        existingIds.unshift(finalBooking.id);
-        localStorage.setItem(
-          'tankman_customer_booking_ids',
-          existingIds.slice(0, 25).join(',')
-        );
+      if (finalBooking.customerAccessCode) {
+        localStorage.setItem('tankman_latest_tracking_code', finalBooking.customerAccessCode);
+        setLookupCodeInput(finalBooking.customerAccessCode);
       }
 
       refreshSlotAvailability();
@@ -849,11 +845,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   // Customer booking cancellation handler
   const handleCancelCustomerBooking = async (bookingId: string) => {
     setAccountActionFeedback(null);
+    const owned = customerBookings.find(entry => entry.booking.id === bookingId)?.booking;
+    if (!owned) return;
     try {
       const res = await fetch(`/api/customer/bookings/${encodeURIComponent(bookingId)}/cancel`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          phone: owned.customerPhone, bookingCode: owned.customerAccessCode,
           reason:
             cancelReasonInput.trim() ||
             'Customer requested cancellation via My Bookings portal',
@@ -2852,6 +2851,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                         {confirmedBookingResult.booking.bookingCode}
                       </span>
                     </h2>
+                    {confirmedBookingResult.booking.customerAccessCode && (
+                      <div className="text-xs text-slate-600">
+                        Save this private tracking code to view or cancel your booking:
+                        <div className="break-all font-mono font-semibold text-slate-900">
+                          {confirmedBookingResult.booking.customerAccessCode}
+                        </div>
+                      </div>
+                    )}
                     <div className="text-xs text-slate-500">
                       Created {confirmedBookingResult.booking.createdAtIso.slice(0, 19).replace('T', ' ')} UTC
                       {' · '}Customer: {confirmedBookingResult.booking.customerName} (
@@ -3211,10 +3218,10 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                           ? slotEvaluations
                           : STANDARD_TIME_WINDOWS.map((tw) => ({
                               timeWindow: tw,
-                              available: true,
-                              availableCrewCount: 1,
+                              available: false,
+                              availableCrewCount: 0,
                               eligibleVendorUids: [],
-                              reason: 'Available',
+                              reason: 'Availability not confirmed',
                             }))
                         ).map((slotObj) => {
                           const isSelected = selectedTimeWindow === slotObj.timeWindow;
@@ -3222,6 +3229,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                             <button
                               key={slotObj.timeWindow}
                               type="button"
+                              disabled={!slotObj.available || !onlineBookingEnabled}
                               onClick={() => setSelectedTimeWindow(slotObj.timeWindow)}
                               className={`p-3 rounded-xl border text-center transition-all cursor-pointer ${
                                 isSelected
@@ -3237,8 +3245,8 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                                 />
                                 <span>{slotObj.timeWindow}</span>
                               </div>
-                              <div className="text-[10px] text-emerald-700 font-semibold mt-1">
-                                Available Slot ✅
+                              <div className="text-[10px] font-semibold mt-1">
+                                {onlineBookingEnabled && slotObj.available ? 'Available' : 'Unavailable'}
                               </div>
                             </button>
                           );
@@ -3431,7 +3439,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
                     <button
                       type="submit"
-                      disabled={!activeQuote.bookable || isSubmittingBooking}
+                      disabled={!onlineBookingEnabled || !activeQuote.bookable || isSubmittingBooking}
                       className="w-full py-4 px-5 bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-sm font-extrabold rounded-xl shadow-md hover:shadow-lg transition-all cursor-pointer flex items-center justify-center gap-2"
                     >
                       <ShieldCheck className="w-5 h-5" />
@@ -4076,14 +4084,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     htmlFor="cust-lookup-code"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    Or Booking Reference Code
+                    Private Tracking Code or Older Booking Reference
                   </label>
                   <input
                     id="cust-lookup-code"
                     type="text"
                     value={lookupCodeInput}
                     onChange={(e) => setLookupCodeInput(e.target.value.toUpperCase())}
-                    placeholder="e.g. TMP-2026-1001"
+                    placeholder="Reference from your confirmation"
                     className="w-full px-3.5 py-2 text-xs font-mono uppercase border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -4125,7 +4133,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   No Recorded Bookings Found for Current Filter
                 </div>
                 <p className="text-xs text-slate-600 max-w-md mx-auto leading-relaxed">
-                  Enter the mobile number and reference from your booking above.
+                  Enter your mobile number and the tracking code from your booking confirmation. For older bookings, enter the booking reference to view status or contact support.
                 </p>
                 <div className="flex justify-center gap-2 pt-2">
                   <button
@@ -4140,10 +4148,8 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
             ) : (
               <div className="space-y-4">
                 {customerBookings.map(({ booking, assignedVendorSummary, events }) => {
-                  const canCancel =
-                    booking.status === 'pending_admin_assignment' ||
-                    booking.status === 'assigned_to_vendor' ||
-                    booking.status === 'vendor_accepted';
+                  const canCancel = Boolean(booking.customerAccessCode) &&
+                    ['pending_admin_assignment','assigned_to_vendor','vendor_accepted'].includes(booking.status);
 
                   return (
                     <div

@@ -134,7 +134,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
   // Login Form State
   const [partnerAccounts, setPartnerAccounts] = useState<PartnerAccountPreview[]>([]);
   const [emailOrCode, setEmailOrCode] = useState('TMP-VND-1001');
-  const [vendorPassword, setVendorPassword] = useState('TankmanPartner@2026');
+  const [vendorPassword, setVendorPassword] = useState('');
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
   const [authBanner, setAuthBanner] = useState<{
     type: 'error' | 'success' | 'info';
@@ -368,8 +368,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          firebaseUid: user.uid,
-          firebaseEmail: user.email,
+          firebaseIdToken: await user.getIdToken(),
         }),
       });
       const data = await response.json();

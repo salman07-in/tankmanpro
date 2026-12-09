@@ -156,8 +156,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     }
   });
 
-  const [loginEmail, setLoginEmail] = useState('admin@tankmanpro.com');
-  const [loginPassword, setLoginPassword] = useState('TankmanAdmin@2026');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -310,7 +310,13 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const syncDocToFirestore = async (collectionName: string, docId: string, payload: unknown) => {
     if (!auth.currentUser) return;
     try {
-      await setDoc(doc(db, collectionName, docId), JSON.parse(JSON.stringify(payload)));
+      const record = JSON.parse(JSON.stringify(payload));
+      if (collectionName === 'bookings') delete record.customerAccessCode;
+      if (collectionName === 'vendors') {
+        delete record.password;
+        delete record.passwordHash;
+      }
+      await setDoc(doc(db, collectionName, docId), record);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `${collectionName}/${docId}`);
     }
@@ -385,7 +391,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       if (data?.metrics) {
         setDbMetrics(data.metrics);
       }
-      showToast('success', 'Database permanently written to disk and mirrored to Firestore.');
+      showToast(data?.mirrorSucceeded ? 'success' : 'error', data?.message || 'Database sync status is unavailable.');
     } catch (err: any) {
       showToast('error', err?.message || 'Failed to sync database.');
     } finally {
@@ -393,10 +399,21 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     }
   };
 
-  const handleDownloadBackup = () => {
+  const handleDownloadBackup = async () => {
     if (!adminSession) return;
-    window.open(`/api/admin/database/backup?token=${encodeURIComponent(adminSession.token)}`, '_blank');
-    showToast('success', 'Database JSON backup download started.');
+    try {
+      const response = await fetch('/api/admin/database/backup', { headers: { Authorization: `Bearer ${adminSession.token}` } });
+      if (!response.ok) throw new Error('Backup unavailable. Please sign in again.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `tankman-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast('success', 'Database backup download started.');
+    } catch {
+      showToast('error', 'Backup unavailable. Please sign in again.');
+    }
   };
 
   useEffect(() => {
@@ -450,8 +467,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          firebaseUid: user.uid,
-          firebaseEmail: user.email,
+          firebaseIdToken: await user.getIdToken(),
         }),
       });
       const data = await res.json();
@@ -1238,26 +1254,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               </div>
             )}
 
-            <div className="p-3.5 rounded-xl bg-teal-950/60 border border-teal-800/80 text-xs text-teal-200">
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-bold text-teal-300">🔑 Authorized Admin Credentials</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginEmail('admin@tankmanpro.com');
-                    setLoginPassword('TankmanAdmin@2026');
-                    setLoginError(null);
-                  }}
-                  className="px-2 py-0.5 bg-teal-800 hover:bg-teal-700 text-teal-100 text-[11px] font-semibold rounded cursor-pointer transition-colors"
-                >
-                  Auto-Fill
-                </button>
-              </div>
-              <div className="font-mono text-[11px] text-teal-100 space-y-0.5">
-                <div>Email: <span className="font-bold text-white">admin@tankmanpro.com</span></div>
-                <div>Pass: <span className="font-bold text-white">TankmanAdmin@2026</span> (or <span className="font-bold text-white">Admin@12345</span>)</div>
-              </div>
-            </div>
 
             <form onSubmit={handleEmailLogin} className="space-y-4" autoComplete="off">
               <div>
@@ -3823,7 +3819,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       businessName: '',
                       phone: '+91 ',
                       email: '',
-                      password: 'TankmanPartner@2026',
+                      password: '',
                       status: 'active',
                       supportedCityIds: ['city_kanpur'],
                       supportedAreaPins: ['208001', '208002'],
@@ -4149,7 +4145,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                                 <div className="font-semibold text-slate-800">{vnd.email}</div>
                                 <div className="text-[11px] text-slate-500">{vnd.phone}</div>
                                 <div className="text-[10px] font-mono text-teal-800 bg-teal-50 px-1.5 py-0.5 rounded mt-1 inline-block border border-teal-200">
-                                  Pass: {vnd.password || 'TankmanPartner@2026'}
                                 </div>
                               </td>
                               <td className="py-3.5 px-3">

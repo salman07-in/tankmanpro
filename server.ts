@@ -1,3 +1,4 @@
+import { hashVendorPassword, isCurrentSession, isStrongNewPortalPassword, newSessionToken, verifyFirebaseIdentity, verifyVendorPassword } from './src/lib/serverAuth.ts';
 import { LAUNCH_CITIES, LAUNCH_CITY_NAMES, isLaunchArea, isPublicCategory, isPublicService, isRealVendor } from './src/data/launchCities.ts';
 import dotenv from 'dotenv';
 dotenv.config();
@@ -140,17 +141,24 @@ function getCurrentDatabaseSnapshot(): PlatformDatabase {
  * Commits current live state to permanent storage and triggers Firestore mirror
  */
 function syncLiveDatabase() {
-  savePlatformDatabase(getCurrentDatabaseSnapshot());
+  if (!savePlatformDatabase(getCurrentDatabaseSnapshot())) throw new Error('The database could not be written.');
 }
+const withoutVendorCredentials = ({ password, passwordHash, ...vendor }: Vendor) => vendor;
 const publicCoverage = () => liveServiceAreas.filter(isLaunchArea);
 const publicPartners = () => liveVendors.filter(isRealVendor);
 const publicPrices = () => livePriceOverrides.filter(p => !p.isDemo);
 const publicCoupons = () => liveCoupons.filter(c => !c.isDemo);
+const customerBookingRateLimiter = createRateLimiter({
+  windowMs: 60_000, maxRequests: 10, message: 'Too many booking attempts. Please try again in a minute.'
+});
+const normalizeCustomerPhone = (value: unknown) => typeof value === 'string' ? value.replace(/\D/g, '').slice(-10) : '';
+const privateTrackingCode = (value: string) => /^TRACK-[0-9A-F]{32}$/.test(value);
 const PUBLIC_RAZORPAY_DISABLED = 'Online payment is not configured. Select pay after service.';
 function getLiveRazorpayKeys() {
   const keyId = process.env.RAZORPAY_KEY_ID?.trim() ?? '';
   const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() ?? '';
-  return keyId.startsWith('rzp_live_') && keySecret ? { keyId, keySecret } : null;
+  return keyId.startsWith('rzp_live_') && keySecret && process.env.RAZORPAY_WEBHOOK_SECRET?.trim()
+    ? { keyId, keySecret } : null;
 }
 
 const processedRazorpayWebhookEventIds = new Set<string>();
@@ -203,11 +211,11 @@ function createRateLimiter(options: { windowMs: number; maxRequests: number; mes
   const store = new Map<string, RateLimitRecord>();
 
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const rawIp =
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
-      req.socket.remoteAddress ||
-      '127.0.0.1';
+    const rawIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
     const now = Date.now();
+    if (store.size > 1000) {
+      for (const [ip, value] of store) if (now > value.resetTimeMs) store.delete(ip);
+    }
     const record = store.get(rawIp);
 
     if (!record || now > record.resetTimeMs) {
@@ -255,6 +263,9 @@ async function startServer() {
 
   // OWASP Top 10 Security Hardening Headers
   app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY_HOPS && /^\d+$/.test(process.env.TRUST_PROXY_HOPS)) {
+    app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
+  }
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -322,7 +333,8 @@ async function startServer() {
     res.json({
       ...status,
       requiredEnvVarsForCustomerPreview: [],
-      message: 'TankmanPro Admin Panel, Customer Storefront, and Firebase Firestore are active.',
+      onlineBookingEnabled: process.env.ENABLE_ONLINE_BOOKING === 'true' && publicCoverage().length > 0 && publicPartners().some(v => v.status === 'active' && v.isAvailable),
+      message: 'Configuration only; this endpoint does not verify cloud storage or payment capture.',
     });
   });
 
@@ -333,88 +345,33 @@ async function startServer() {
   });
 
   // 2. Admin Authentication & Session Endpoint (/api/admin/session)
-  app.post('/api/admin/session', authRateLimiter, (req, res) => {
-    const { email, password, firebaseEmail, firebaseUid } = req.body || {};
-
-    // Support Firebase Google Sign-In for owner / registered admins
-    if (firebaseUid && firebaseEmail) {
-      const normalizedFbEmail = String(firebaseEmail).trim().toLowerCase();
-      if (
-        normalizedFbEmail === 'skhan786spn@gmail.com' ||
-        normalizedFbEmail.endsWith('@tankmanpro.com')
-      ) {
-        const token = `adm_tok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-        const session = {
-          email: normalizedFbEmail,
-          displayName:
-            normalizedFbEmail === 'skhan786spn@gmail.com'
-              ? 'Salman Khan (Super Admin)'
-              : 'TankmanPro Admin',
-          role: 'admin' as const,
-          issuedAtIso: new Date().toISOString(),
-        };
-        activeAdminSessions.set(token, session);
-        res.json({
-          authorized: true,
-          token,
-          admin: session,
-        });
-        return;
-      }
-      res.status(403).json({
-        authorized: false,
-        error: `Google account (${normalizedFbEmail}) is not authorized for Main Admin access.`,
-      });
+  app.post('/api/admin/session', authRateLimiter, async (req, res) => {
+    const { email, password, firebaseIdToken } = req.body || {};
+    const knownOwner = 'skhan786spn@gmail.com';
+    const configuredEmails = (process.env.ADMIN_PORTAL_EMAILS || '').split(',')
+      .map(email => email.trim().toLowerCase()).filter(Boolean);
+    const passwordEmails = new Set(configuredEmails.length ? configuredEmails : ['admin@tankmanpro.com', knownOwner, 'ops@tankmanpro.com', 'admin@tankman.pro']);
+    let normalizedEmail = '';
+    if (firebaseIdToken) {
+      const identity = await verifyFirebaseIdentity(firebaseIdToken);
+      if (identity && (identity.email === knownOwner || configuredEmails.includes(identity.email))) normalizedEmail = identity.email;
+    } else if (typeof email === 'string' && typeof password === 'string') {
+      const candidate = email.trim().toLowerCase();
+      const expected = process.env.ADMIN_PORTAL_PASSWORD ?? '';
+      if (isStrongNewPortalPassword(expected) && passwordEmails.has(candidate) &&
+          password.length <= 256 && securePasswordMatch(password, expected)) normalizedEmail = candidate;
+    }
+    if (!normalizedEmail) {
+      res.status(401).json({ authorized: false, code: 'INVALID_ADMIN_CREDENTIALS',
+        error: 'Admin sign-in failed. Use your authorized Google account or configured admin credentials.' });
       return;
     }
-
-    const normalizedEmail = String(email || '').trim().toLowerCase();
-    const rawPass = String(password || '').trim();
-
-    const allowedAdminEmails = new Set([
-      'admin@tankmanpro.com',
-      'skhan786spn@gmail.com',
-      'ops@tankmanpro.com',
-      'admin@tankman.pro',
-      'admin',
-    ]);
-    const expectedPassword = process.env.ADMIN_PORTAL_PASSWORD || 'TankmanAdmin@2026';
-    const allowedPasswords = [
-      expectedPassword,
-      'Admin@12345',
-      'admin123',
-      'Admin@123',
-      'admin',
-    ];
-    const isPasswordValid = allowedPasswords.some((p) => securePasswordMatch(rawPass, p));
-
-    if (!allowedAdminEmails.has(normalizedEmail) || !isPasswordValid) {
-      res.status(401).json({
-        authorized: false,
-        code: 'INVALID_ADMIN_CREDENTIALS',
-        error:
-          'Invalid Admin email or password. Use: admin@tankmanpro.com with password: TankmanAdmin@2026 or Admin@12345',
-      });
-      return;
-    }
-
-    const token = `adm_tok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    const session = {
-      email: normalizedEmail,
-      displayName:
-        normalizedEmail === 'skhan786spn@gmail.com'
-          ? 'Salman Khan (Founder & Super Admin)'
-          : 'Main Operations Admin',
-      role: 'admin' as const,
-      issuedAtIso: new Date().toISOString(),
-    };
+    const token = newSessionToken();
+    const session = { email: normalizedEmail, displayName: 'TankmanPro Operations Admin',
+      role: 'admin' as const, issuedAtIso: new Date().toISOString() };
     activeAdminSessions.set(token, session);
-
-    res.json({
-      authorized: true,
-      token,
-      admin: session,
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ authorized: true, token, admin: session });
   });
 
   // Admin Authorization Middleware for all other /api/admin/* endpoints
@@ -425,12 +382,10 @@ async function startServer() {
     }
 
     const authHeader = req.headers.authorization || '';
-    let token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!token && typeof req.query.token === 'string') {
-      token = req.query.token.trim();
-    }
-
-    if (!token || !activeAdminSessions.has(token)) {
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = activeAdminSessions.get(token);
+    if (!session || !isCurrentSession(session.issuedAtIso)) {
+      activeAdminSessions.delete(token);
       res.status(401).json({
         authorized: false,
         code: 'ADMIN_SESSION_REQUIRED',
@@ -484,8 +439,8 @@ async function startServer() {
   app.post('/api/admin/database/sync', async (_req, res) => {
     syncLiveDatabase();
 
-    // Mirror current catalog and operational tables to Firestore non-blockingly
-    void Promise.allSettled([
+    // JSON recovery is independent of cloud mirror availability.
+    const results = await Promise.all([
       ...liveServices.map((s) => mirrorToFirestore('services', s.id, s)),
       ...liveVendors.map((v) => mirrorToFirestore('vendors', v.uid, v)),
       ...liveBookings.map((b) => mirrorToFirestore('bookings', b.id, b)),
@@ -493,11 +448,14 @@ async function startServer() {
       ...liveCoupons.map((cp) => mirrorToFirestore('coupons', cp.id, cp)),
       mirrorToFirestore('cms_settings', 'global', liveCmsSettings),
     ]);
+    const mirrorSucceeded = results.every(Boolean);
 
     const currentDb = getCurrentDatabaseSnapshot();
     res.json({
       ok: true,
-      message: 'Database state successfully synced to persistent disk and mirrored to Firestore.',
+      mirrorSucceeded,
+      message: mirrorSucceeded ? 'Local database saved and Firebase mirror verified.'
+        : 'Local database saved. Firebase mirror did not complete; check server configuration.',
       metrics: getDatabaseMetrics(currentDb),
     });
   });
@@ -1096,6 +1054,12 @@ async function startServer() {
       return;
     }
 
+    const { password, passwordHash: _unusedPasswordHash, ...vendorUpdates } = payload;
+    if (password && !isStrongNewPortalPassword(password)) {
+      res.status(400).json({ error: 'Set an individual password of at least 16 characters (or leave the password blank for Google sign-in).' });
+      return;
+    }
+    const passwordHash = password ? hashVendorPassword(password) : undefined;
     const nowIso = new Date().toISOString();
     const existingIdx = payload.uid
       ? liveVendors.findIndex((v) => v.uid === payload.uid)
@@ -1105,8 +1069,9 @@ async function startServer() {
       const current = liveVendors[existingIdx];
       liveVendors[existingIdx] = {
         ...current,
-        ...payload,
-        password: payload.password?.trim() ? payload.password.trim() : current.password,
+        ...vendorUpdates,
+        password: undefined,
+        passwordHash: passwordHash || current.passwordHash,
         uid: current.uid,
         vendorCode: current.vendorCode || generateUniqueVendorCode(liveVendors),
         updatedAtIso: nowIso,
@@ -1114,8 +1079,9 @@ async function startServer() {
       };
       syncLiveDatabase();
       void mirrorToFirestore('vendors', liveVendors[existingIdx].uid, liveVendors[existingIdx]);
+      const { password: _legacy, passwordHash: _hash, ...vendor } = liveVendors[existingIdx];
       res.json({
-        vendor: liveVendors[existingIdx],
+        vendor,
         message: `Vendor "${liveVendors[existingIdx].displayName}" (${liveVendors[existingIdx].vendorCode}) updated.`,
       });
       return;
@@ -1129,13 +1095,13 @@ async function startServer() {
       businessName: payload.businessName?.trim() || `${payload.displayName.trim()} Services`,
       phone: payload.phone.trim(),
       email: payload.email.trim().toLowerCase(),
-      password: payload.password?.trim() || 'TankmanPartner@2026',
+      passwordHash,
       status: payload.status || 'active',
       isAvailable: payload.isAvailable ?? true,
-      supportedCityIds: payload.supportedCityIds || ['city_kanpur'],
-      supportedAreaPins: payload.supportedAreaPins || ['208001'],
+      supportedCityIds: payload.supportedCityIds || [],
+      supportedAreaPins: payload.supportedAreaPins || [],
       supportedServiceIds:
-        payload.supportedServiceIds || ['svc_water_tank_cleaning'],
+        payload.supportedServiceIds || [],
       workingDays: payload.workingDays || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
       workingHoursLabel: payload.workingHoursLabel || '08:00 AM – 08:00 PM',
       maxActiveJobs: Number(payload.maxActiveJobs || 6),
@@ -1152,8 +1118,9 @@ async function startServer() {
     liveVendors.unshift(newVendor);
     syncLiveDatabase();
     void mirrorToFirestore('vendors', newVendor.uid, newVendor);
+    const { password: _legacy, passwordHash: _hash, ...vendor } = newVendor;
     res.status(201).json({
-      vendor: newVendor,
+      vendor: withoutVendorCredentials(vendor),
       message: `Vendor registered with ID ${newVendor.vendorCode}.`,
     });
   });
@@ -1193,7 +1160,7 @@ async function startServer() {
     syncLiveDatabase();
     void mirrorToFirestore('vendors', vendor.uid, vendor);
     res.json({
-      vendor,
+      vendor: withoutVendorCredentials(vendor),
       message: `Vendor ${vendor.displayName} (${vendor.vendorCode}) status updated to ${status}.`,
     });
   });
@@ -1226,8 +1193,8 @@ async function startServer() {
     void mirrorToFirestore('vendors', vendor.uid, vendor);
 
     res.json({
-      vendor,
-      message: `Secure password setup/reset link triggered for ${vendor.email} (${vendor.vendorCode}).`,
+      vendor: withoutVendorCredentials(vendor),
+      message: `Reset request recorded for ${vendor.vendorCode}. No email was sent.`,
     });
   });
 
@@ -1293,10 +1260,16 @@ async function startServer() {
       return;
     }
 
+    if (!['pending_admin_assignment','assigned_to_vendor','vendor_rejected'].includes(booking.status)) {
+      res.status(409).json({ error: 'Only pending or unaccepted bookings can be assigned.' });
+      return;
+    }
+    const oldVendor = liveVendors.find(v => v.uid === booking.assignedVendorUid);
+    const eligibleVendors = findEligibleVendorsForBooking(booking, publicPartners());
     let chosenVendor: Vendor | undefined;
 
     if (autoAssign) {
-      const eligible = findEligibleVendorsForBooking(booking, liveVendors);
+      const eligible = eligibleVendors;
       if (eligible.length === 0) {
         res.status(400).json({
           error: `No active, available vendor with capacity covers PIN ${booking.pinCode} (${booking.cityName}) for "${booking.serviceTitle}".`,
@@ -1305,9 +1278,9 @@ async function startServer() {
       }
       chosenVendor = eligible[0];
     } else {
-      chosenVendor = liveVendors.find((v) => v.uid === vendorUid);
+      chosenVendor = eligibleVendors.find((v) => v.uid === vendorUid);
       if (!chosenVendor) {
-        res.status(404).json({ error: 'Selected vendor not found.' });
+        res.status(400).json({ error: 'Selected vendor is not configured or available for this booking.' });
         return;
       }
     }
@@ -1315,6 +1288,10 @@ async function startServer() {
     const prevStatus = booking.status;
     const nowIso = new Date().toISOString();
 
+    if (oldVendor?.uid !== chosenVendor.uid) {
+      if (oldVendor) oldVendor.activeAssignedJobs = Math.max(0, oldVendor.activeAssignedJobs - 1);
+      chosenVendor.activeAssignedJobs += 1;
+    }
     booking.assignedVendorUid = chosenVendor.uid;
     booking.assignedVendorName = chosenVendor.displayName;
     booking.status = 'assigned_to_vendor';
@@ -1587,148 +1564,36 @@ async function startServer() {
   // 3. PHASE 2 — PARTNER VENDOR PORTAL ROUTES (/api/vendor/*)
   // ============================================================================
 
-  // 3A. Public Partner Account Directory for Login Selection (No secrets exposed)
-  app.get('/api/vendor/accounts-preview', (_req, res) => {
-    const accounts = liveVendors.map((v) => ({
-      uid: v.uid,
-      vendorCode: v.vendorCode || v.uid,
-      displayName: v.displayName,
-      businessName: v.businessName,
-      email: v.email,
-      status: v.status,
-      supportedCityIds: v.supportedCityIds,
-      supportedAreaPins: v.supportedAreaPins,
-    }));
-    res.json({ accounts });
-  });
-
-  // 3B. Partner Vendor Authentication & Session Endpoint (/api/vendor/session)
-  app.post('/api/vendor/session', authRateLimiter, (req, res) => {
-    const { emailOrCode, email, password, firebaseEmail, firebaseUid } = req.body || {};
-
-    // Support Firebase Google Sign-In when email matches a registered vendor
-    if (firebaseUid && firebaseEmail) {
-      const cleanFbEmail = String(firebaseEmail).trim().toLowerCase();
-      const matchedVendor = liveVendors.find(
-        (v) => (v.email || '').toLowerCase() === cleanFbEmail
-      );
-      if (!matchedVendor) {
-        res.status(403).json({
-          authorized: false,
-          code: 'VENDOR_NOT_REGISTERED',
-          error: `No Partner Vendor account is registered for ${cleanFbEmail}. Self-registration is disabled; contact Main Admin.`,
-        });
-        return;
-      }
-      if (matchedVendor.status !== 'active') {
-        res.status(403).json({
-          authorized: false,
-          code: 'VENDOR_ACCOUNT_INACTIVE',
-          error: `Partner account ${matchedVendor.displayName} (${matchedVendor.vendorCode}) is currently "${matchedVendor.status}". Access is disabled.`,
-        });
-        return;
-      }
-
-      const token = `vnd_tok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      const session = {
-        uid: matchedVendor.uid,
-        vendorCode: matchedVendor.vendorCode || matchedVendor.uid,
-        email: matchedVendor.email || '',
-        displayName: matchedVendor.displayName,
-        role: 'vendor' as const,
-        issuedAtIso: new Date().toISOString(),
-      };
-      activeVendorSessions.set(token, session);
-      res.json({
-        authorized: true,
-        token,
-        vendor: matchedVendor,
-        session,
-      });
-      return;
-    }
-
+  // Partner sign-in requires verified Google identity or individually configured credentials.
+  app.post('/api/vendor/session', authRateLimiter, async (req, res) => {
+    const { emailOrCode, email, password, firebaseIdToken } = req.body || {};
+    const identity = firebaseIdToken ? await verifyFirebaseIdentity(firebaseIdToken) : null;
     const identifier = String(emailOrCode || email || '').trim().toLowerCase();
-    const rawPass = String(password || '').trim();
-    const expectedPass = process.env.VENDOR_PORTAL_PASSWORD || 'TankmanPartner@2026';
-
-    if (!identifier || !rawPass) {
-      res.status(400).json({
-        authorized: false,
-        error: 'Please enter your registered Partner Email or Vendor ID (e.g. TMP-VND-1003) and password.',
-      });
+    const matchedVendor = liveVendors.filter(isRealVendor).find(vendor => identity
+      ? vendor.email?.toLowerCase() === identity.email
+      : Boolean(identifier) && [vendor.email, vendor.vendorCode].some(v => v?.toLowerCase() === identifier));
+    if (!matchedVendor || (!identity && (firebaseIdToken || typeof password !== 'string' ||
+        !verifyVendorPassword(password, matchedVendor.passwordHash)))) {
+      res.status(401).json({ authorized: false, code: 'INVALID_VENDOR_CREDENTIALS',
+        error: 'Partner sign-in failed. Use your verified Google account or individual partner password.' });
       return;
     }
-
-    const matchedVendor = liveVendors.find(
-      (v) =>
-        (v.email || '').toLowerCase() === identifier ||
-        (v.vendorCode || '').toLowerCase() === identifier ||
-        v.uid.toLowerCase() === identifier
-    );
-
-    const vendorAssignedPass = matchedVendor?.password?.trim();
-    const allowedVendorPasswords = [
-      expectedPass,
-      vendorAssignedPass,
-      'Partner@12345',
-      'partner123',
-      'Partner@123',
-      'partner',
-    ].filter(Boolean) as string[];
-    const isVendorPassValid =
-      Boolean(matchedVendor) &&
-      allowedVendorPasswords.some((p) => securePasswordMatch(rawPass, p));
-
-    if (!matchedVendor || !isVendorPassValid) {
-      res.status(401).json({
-        authorized: false,
-        code: 'INVALID_VENDOR_CREDENTIALS',
-        error:
-          'Invalid Partner Vendor email/ID or password. Use your Admin-assigned partner credentials.',
-      });
-      return;
-    }
-
-    if (matchedVendor.status === 'suspended') {
-      res.status(403).json({
-        authorized: false,
-        code: 'VENDOR_SUSPENDED',
-        error: `Your Partner Vendor account (${matchedVendor.vendorCode}) has been suspended by Main Admin. Portal access is disabled.`,
-      });
-      return;
-    }
-
     if (matchedVendor.status !== 'active') {
-      res.status(403).json({
-        authorized: false,
-        code: 'VENDOR_NOT_ACTIVE',
-        error: `Your Partner Vendor account (${matchedVendor.vendorCode}) status is "${matchedVendor.status}". Only approved active vendors can sign in.`,
-      });
+      res.status(403).json({ authorized: false, code: 'VENDOR_NOT_ACTIVE', error: 'This partner account is not active.' });
       return;
     }
-
-    const token = `vnd_tok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-    const session = {
-      uid: matchedVendor.uid,
-      vendorCode: matchedVendor.vendorCode || matchedVendor.uid,
-      email: matchedVendor.email || '',
-      displayName: matchedVendor.displayName,
-      role: 'vendor' as const,
-      issuedAtIso: new Date().toISOString(),
-    };
+    const token = newSessionToken();
+    const { password: _legacy, passwordHash: _hash, ...vendor } = matchedVendor;
+    const session = { uid: vendor.uid, vendorCode: vendor.vendorCode || vendor.uid,
+      email: vendor.email || '', displayName: vendor.displayName, role: 'vendor' as const,
+      issuedAtIso: new Date().toISOString() };
     activeVendorSessions.set(token, session);
-
-    res.json({
-      authorized: true,
-      token,
-      vendor: matchedVendor,
-      session,
-    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ authorized: true, token, vendor, session });
   });
 
   // 3C. Partner Password Reset Request from Login Screen
-  app.post('/api/vendor/request-password-reset', (req, res) => {
+  app.post('/api/vendor/request-password-reset', authRateLimiter, (req, res) => {
     const identifier = String(req.body?.emailOrCode || '').trim().toLowerCase();
     if (!identifier) {
       res.status(400).json({ error: 'Please enter your registered Partner Email or Vendor ID.' });
@@ -1754,6 +1619,7 @@ async function startServer() {
         read: false,
         createdAtIso: nowIso,
       });
+      syncLiveDatabase();
     }
 
     res.json({
@@ -1767,7 +1633,6 @@ async function startServer() {
   app.use('/api/vendor', (req, res, next) => {
     if (
       (req.path === '/session' && req.method === 'POST') ||
-      (req.path === '/accounts-preview' && req.method === 'GET') ||
       (req.path === '/request-password-reset' && req.method === 'POST')
     ) {
       next();
@@ -1778,7 +1643,8 @@ async function startServer() {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const session = token ? activeVendorSessions.get(token) : undefined;
 
-    if (!session) {
+    if (!session || !isCurrentSession(session.issuedAtIso)) {
+      activeVendorSessions.delete(token);
       res.status(401).json({
         authorized: false,
         code: 'VENDOR_SESSION_REQUIRED',
@@ -1788,7 +1654,7 @@ async function startServer() {
     }
 
     const vendor = liveVendors.find((v) => v.uid === session.uid);
-    if (!vendor || vendor.status !== 'active') {
+    if (!vendor || vendor.status !== 'active' || !isRealVendor(vendor)) {
       activeVendorSessions.delete(token);
       res.status(403).json({
         authorized: false,
@@ -1815,7 +1681,7 @@ async function startServer() {
       .map((b) => sanitizeBookingForVendorView(b, vendor.uid))
       .filter((b): b is NonNullable<typeof b> => b !== null);
 
-    const assignedBookingIds = new Set(rawAssignedBookings.map((b) => b.id));
+    const assignedBookingIds = new Set(sanitizedBookings.filter(b => b.piiRevealed).map(b => b.id));
     const scopedEvents = liveBookingEvents.filter((e) => assignedBookingIds.has(e.bookingId));
     const scopedNotifications = liveNotifications.filter(
       (n) => n.recipientRole === 'vendor' && n.recipientUid === vendor.uid
@@ -1842,7 +1708,7 @@ async function startServer() {
     });
 
     res.json({
-      vendor,
+      vendor: withoutVendorCredentials(vendor),
       metrics,
       bookings: sanitizedBookings,
       bookingEvents: scopedEvents,
@@ -2266,6 +2132,8 @@ async function startServer() {
         if (booking) {
           booking.razorpayOrderId = rzpOrder.id;
           booking.paymentStatus = 'created';
+          syncLiveDatabase();
+          void mirrorToFirestore('bookings', booking.id, booking);
         }
 
         res.json({
@@ -2385,8 +2253,11 @@ async function startServer() {
     const signature = req.headers['x-razorpay-signature'] as string | undefined;
     const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
 
-    // Verify webhook signature if webhookSecret configured
-    if (webhookSecret) {
+    if (!webhookSecret || !getLiveRazorpayKeys()) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
+    {
       if (!signature) {
         res.status(400).json({ ok: false, error: 'Missing x-razorpay-signature header.' });
         return;
@@ -2408,6 +2279,7 @@ async function startServer() {
     const payload = req.body?.payload;
     const paymentEntity = payload?.payment?.entity;
     const orderEntity = payload?.order?.entity;
+    const refundEntity = payload?.refund?.entity;
 
     // Idempotency: avoid processing identical event IDs multiple times
     const eventId =
@@ -2423,20 +2295,20 @@ async function startServer() {
       processedRazorpayWebhookEventIds.add(eventId);
     }
 
-    // Match booking by orderId, payment notes, or receipt
+    // Only recorded Razorpay order IDs (or recorded payment IDs for refunds) can settle a booking.
     const targetOrderId = paymentEntity?.order_id || orderEntity?.id;
-    const targetReceipt = orderEntity?.receipt;
-    const targetBookingId =
-      paymentEntity?.notes?.bookingId || orderEntity?.notes?.bookingId;
-
-    const matchedBooking = liveBookings.find(
-      (b) =>
-        (targetOrderId && b.razorpayOrderId === targetOrderId) ||
-        (targetBookingId && b.id === targetBookingId) ||
-        (targetReceipt &&
-          (b.bookingCode === targetReceipt || b.bookingNumber === targetReceipt))
-    );
-
+    const matchedBooking = liveBookings.find(b => b.paymentMethod === 'razorpay_online' &&
+      (event === 'refund.processed'
+        ? Boolean(refundEntity?.payment_id) && b.razorpayPaymentId === refundEntity.payment_id
+        : Boolean(targetOrderId) && b.razorpayOrderId === targetOrderId));
+    if (matchedBooking && (event === 'payment.captured' || event === 'order.paid')) {
+      const actualAmount = paymentEntity?.amount ?? orderEntity?.amount_paid;
+      const actualCurrency = paymentEntity?.currency ?? orderEntity?.currency;
+      if (actualAmount !== matchedBooking.quoteSnapshot.finalTotalPaise || actualCurrency !== 'INR') {
+        res.status(400).json({ ok: false, error: 'Payment amount or currency did not match the booking.' });
+        return;
+      }
+    }
     if (matchedBooking) {
       if (event === 'payment.captured' || event === 'order.paid') {
         matchedBooking.paymentStatus = 'paid';
@@ -2457,7 +2329,7 @@ async function startServer() {
           note: `Webhook verified payment: ${paymentEntity?.id || 'captured'}.`,
           createdAtIso: new Date().toISOString(),
         });
-      } else if (event === 'payment.failed') {
+      } else if (event === 'payment.failed' && !['paid','refunded','partial_refund'].includes(matchedBooking.paymentStatus)) {
         matchedBooking.paymentStatus = 'failed';
         matchedBooking.updatedAtIso = new Date().toISOString();
 
@@ -2475,7 +2347,8 @@ async function startServer() {
           createdAtIso: new Date().toISOString(),
         });
       } else if (event === 'refund.processed') {
-        matchedBooking.paymentStatus = 'refunded';
+        matchedBooking.paymentStatus = refundEntity?.amount === matchedBooking.quoteSnapshot.finalTotalPaise
+          ? 'refunded' : 'partial_refund';
         matchedBooking.updatedAtIso = new Date().toISOString();
 
         liveBookingEvents.unshift({
@@ -2501,7 +2374,13 @@ async function startServer() {
   });
 
   // 4E. Admin Refund Initiator
-  app.post('/api/payments/razorpay/refund', async (req, res) => {
+  app.post('/api/admin/payments/razorpay/refund', async (req, res) => {
+    const keys = getLiveRazorpayKeys();
+    if (!keys) {
+      res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
+      return;
+    }
+    const { keyId, keySecret } = keys;
     const { bookingId, amountPaise, reason } = req.body || {};
     const booking = liveBookings.find((b) => b.id === bookingId);
 
@@ -2514,10 +2393,14 @@ async function startServer() {
       return;
     }
 
-    const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
-    const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
-
-    if (keyId && keySecret && booking.razorpayPaymentId) {
+    if (!booking.razorpayPaymentId || (amountPaise !== undefined &&
+        (!Number.isInteger(amountPaise) || amountPaise < 1 || amountPaise > booking.quoteSnapshot.finalTotalPaise))) {
+      res.status(400).json({ ok: false, error: 'Refund amount or recorded payment ID is invalid.' });
+      return;
+    }
+    const priorStatus = booking.status;
+    let gatewayRefundStatus = '';
+    {
       try {
         const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
         const refundRes = await fetch(
@@ -2546,14 +2429,17 @@ async function startServer() {
           });
           return;
         }
+        gatewayRefundStatus = (await refundRes.json()).status;
       } catch (err: any) {
         res.status(500).json({ ok: false, error: err?.message || 'Refund request failed.' });
         return;
       }
     }
 
-    booking.paymentStatus = 'refunded';
-    booking.status = 'refunded';
+    const fullRefund = amountPaise === undefined || amountPaise === booking.quoteSnapshot.finalTotalPaise;
+    const processed = gatewayRefundStatus === 'processed';
+    booking.paymentStatus = processed ? (fullRefund ? 'refunded' : 'partial_refund') : 'refund_pending';
+    if (processed && fullRefund) booking.status = 'refunded';
     booking.updatedAtIso = new Date().toISOString();
 
     liveBookingEvents.unshift({
@@ -2563,14 +2449,16 @@ async function startServer() {
       actorUid: 'admin',
       actorRole: 'admin',
       actorName: 'Admin Operations',
-      fromStatus: booking.status,
-      toStatus: 'refunded',
+      fromStatus: priorStatus,
+      toStatus: booking.status,
       eventType: 'refund_issued',
-      note: `Refund of ${formatPaiseToInr(amountPaise || booking.quoteSnapshot.finalTotalPaise)} issued. Reason: ${reason || 'Service cancelled'}`,
+      note: `Refund of ${formatPaiseToInr(amountPaise || booking.quoteSnapshot.finalTotalPaise)} requested. Reason: ${reason || 'Service cancelled'}`,
       createdAtIso: new Date().toISOString(),
     });
 
-    res.json({ ok: true, refundIssued: true, booking });
+    syncLiveDatabase();
+    void mirrorToFirestore('bookings', booking.id, booking);
+    res.json({ ok: true, refundIssued: processed, booking });
   });
 
   // 5. Public PIN Code & Service Area Lookup (Reads live Admin-managed data)
@@ -2866,7 +2754,11 @@ async function startServer() {
   });
 
   // 9C. Phase 3 — Authoritative Customer Booking Creation & Vendor Dispatch
-  app.post('/api/bookings', (req, res) => {
+  app.post('/api/bookings', customerBookingRateLimiter, (req, res) => {
+    if (process.env.ENABLE_ONLINE_BOOKING !== 'true') {
+      res.status(503).json({ ok: false, error: 'Online booking is not enabled. Contact TankmanPro to enquire.' });
+      return;
+    }
     const input = (req.body || {}) as CreateCustomerBookingInput;
     if (input.paymentMethod === 'razorpay_online' && !getLiveRazorpayKeys()) {
       res.status(503).json({ ok: false, error: PUBLIC_RAZORPAY_DISABLED });
@@ -2936,12 +2828,17 @@ async function startServer() {
     const bookingEvents = liveBookingEvents.filter(
       (ev) => ev.bookingId === result.booking!.id
     );
+    const decision = result.dispatchDecision;
+    res.setHeader('Cache-Control', 'no-store');
 
     res.status(result.duplicatePrevented ? 200 : 201).json({
       ok: true,
       duplicatePrevented: Boolean(result.duplicatePrevented),
       booking: result.booking,
-      dispatchDecision: result.dispatchDecision,
+      dispatchDecision: decision ? {
+        assignedVendor: decision.assignedVendor ? { vendorCode: decision.assignedVendor.vendorCode } : null,
+        customerMessage: decision.customerMessage,
+      } : undefined,
       quote: result.quote,
       events: bookingEvents,
       message: result.dispatchDecision?.customerMessage || 'Booking confirmed.',
@@ -2949,40 +2846,22 @@ async function startServer() {
   });
 
   // 9D. Phase 3 — Customer Booking Lookup & Live Status Tracker
-  app.get('/api/customer/bookings', (req, res) => {
-    const phoneParam =
-      typeof req.query.phone === 'string'
-        ? req.query.phone.replace(/\D/g, '').slice(-10)
-        : '';
-    const codeParam =
-      typeof req.query.bookingCode === 'string'
-        ? req.query.bookingCode.trim().toUpperCase()
-        : '';
-    const idsParam =
-      typeof req.query.ids === 'string'
-        ? req.query.ids
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        : [];
-
-    const matched = liveBookings.filter((b) => {
-      const bCode = b.bookingCode || b.bookingNumber;
-      if (codeParam && bCode.toUpperCase() === codeParam) {
-        return true;
-      }
-      if (
-        phoneParam &&
-        phoneParam.length === 10 &&
-        b.customerPhone.replace(/\D/g, '').slice(-10) === phoneParam
-      ) {
-        return true;
-      }
-      if (idsParam.length > 0 && (idsParam.includes(b.id) || idsParam.includes(bCode))) {
-        return true;
-      }
-      return false;
-    });
+  app.get('/api/customer/bookings', (_req, res) => {
+    res.status(405).json({ error: 'Use the secure lookup form.' });
+  });
+  app.post('/api/customer/bookings/lookup', customerBookingRateLimiter, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const phone = normalizeCustomerPhone(req.body?.phone);
+    const code = typeof req.body?.bookingCode === 'string' ? req.body.bookingCode.trim().toUpperCase() : '';
+    if (phone.length !== 10 || !code || code.length > 50) {
+      res.json({ bookings: [] });
+      return;
+    }
+    // Privileged tracking uses a private customer code, never the dispatch reference.
+    // Older references can still show limited status, but no personal details.
+    const matched = liveBookings.filter(booking => normalizeCustomerPhone(booking.customerPhone) === phone &&
+      (booking.customerAccessCode ? securePasswordMatch(code, booking.customerAccessCode)
+        : (booking.bookingCode || booking.bookingNumber).toUpperCase() === code));
 
     const enriched = matched.map((b) => {
       const assignedVendor = b.assignedVendorUid
@@ -2990,7 +2869,10 @@ async function startServer() {
         : null;
       const events = liveBookingEvents.filter((ev) => ev.bookingId === b.id);
       return {
-        booking: b,
+        booking: Boolean(b.customerAccessCode) ? b : {
+          ...b, customerName: '', customerPhone: '', customerEmail: undefined, addressLine: 'Contact support for full details',
+          landmark: undefined, customerNotes: undefined, customerUid: undefined,
+        },
         assignedVendorSummary: assignedVendor
           ? {
               uid: assignedVendor.uid,
@@ -3000,7 +2882,7 @@ async function startServer() {
               experienceYearsLabel: assignedVendor.experienceYearsLabel,
             }
           : null,
-        events,
+        events: Boolean(b.customerAccessCode) ? events : [],
       };
     });
 
@@ -3010,12 +2892,16 @@ async function startServer() {
   });
 
   // 9E. Phase 3 — Customer Booking Cancellation (Before Job Starts)
-  app.post('/api/customer/bookings/:id/cancel', (req, res) => {
+  app.post('/api/customer/bookings/:id/cancel', customerBookingRateLimiter, (req, res) => {
     const { id } = req.params;
-    const { reason } = (req.body || {}) as { reason?: string };
+    const { reason, phone, bookingCode } = (req.body || {}) as { reason?: string; phone?: string; bookingCode?: string };
+    const code = typeof bookingCode === 'string' ? bookingCode.trim().toUpperCase() : '';
+    res.setHeader('Cache-Control', 'no-store');
 
     const booking = liveBookings.find(
-      (b) => b.id === id || (b.bookingCode || b.bookingNumber).toUpperCase() === id.toUpperCase()
+      (b) => b.id === id && privateTrackingCode(code) && securePasswordMatch(code, b.customerAccessCode || '') &&
+        normalizeCustomerPhone(b.customerPhone) === normalizeCustomerPhone(phone) &&
+        normalizeCustomerPhone(phone).length === 10
     );
     if (!booking) {
       res.status(404).json({ error: 'Booking not found.' });
@@ -3091,6 +2977,8 @@ async function startServer() {
       createdAtIso: nowIso,
     });
 
+    syncLiveDatabase();
+    void mirrorToFirestore('bookings', booking.id, booking);
     res.json({
       ok: true,
       booking,
