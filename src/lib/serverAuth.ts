@@ -47,3 +47,32 @@ export function verifyVendorPassword(value: string, encoded: string | undefined)
   const [, salt, hash] = encoded.split(':');
   return crypto.timingSafeEqual(crypto.scryptSync(value, salt, 64), Buffer.from(hash, 'hex'));
 }
+
+/** Firebase verifies the signature/current account remotely. Local JWT claims alone never authorize a customer. */
+export async function verifyFirebasePhoneIdentity(
+  token: unknown, request: typeof fetch = fetch,
+): Promise<{ uid: string; phone: string } | null> {
+  if (typeof token !== 'string' || token.length > 12000 || token.split('.').length !== 3) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    const phone = claims.phone_number;
+    const now = Date.now();
+    if (claims.aud !== config.projectId || claims.iss !== `https://securetoken.google.com/${config.projectId}` ||
+        typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128 ||
+        !Number.isFinite(claims.exp) || claims.exp * 1000 <= now ||
+        !Number.isFinite(claims.auth_time) || Math.abs(now - claims.auth_time * 1000) > 10 * 60_000 ||
+        claims.firebase?.sign_in_provider !== 'phone' || typeof phone !== 'string' ||
+        !/^\+91[6-9]\d{9}$/.test(phone)) return null;
+    const response = await request(`https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(config.apiKey)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: token }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const info = (await response.json()).users?.[0];
+    if (!info || info.disabled || info.localId !== claims.sub || info.phoneNumber !== phone ||
+        Number(info.validSince || 0) > claims.auth_time) return null;
+    return { uid: info.localId, phone: phone.slice(-10) };
+  } catch {
+    return null;
+  }
+}

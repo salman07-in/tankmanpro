@@ -31,16 +31,10 @@
     },
     {
       "name": "check_serviceability",
-      "description": "Check if a 6-digit Indian PIN code is covered for TankmanPro services",
+      "description": "List active service cities.",
       "inputSchema": {
         "type": "object",
-        "properties": {
-          "pincode": {
-            "type": "string",
-            "description": "Your 6-digit Indian PIN code"
-          }
-        },
-        "required": ["pincode"]
+        "properties": {}
       }
     },
     {
@@ -57,12 +51,15 @@
             "type": "string",
             "description": "Variant or capacity ID"
           },
-          "pincode": {
+          "cityId": {
             "type": "string",
-            "description": "6-digit PIN code"
+            "description": "Active service city ID"
           }
         },
-        "required": ["serviceId"]
+        "required": [
+          "serviceId",
+          "cityId"
+        ]
       }
     },
     {

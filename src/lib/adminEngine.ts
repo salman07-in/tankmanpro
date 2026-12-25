@@ -505,7 +505,7 @@ export function findEligibleVendorsForBooking(
       if (v.status !== 'active') return false;
       if (v.isAvailable === false) return false;
       if (!v.supportedCityIds.includes(booking.cityId)) return false;
-      if (!v.supportedAreaPins.includes(booking.pinCode)) return false;
+      if (booking.pinCode && !v.supportedAreaPins.includes(booking.pinCode)) return false;
       if (!v.supportedServiceIds.includes(booking.serviceId)) return false;
       if (v.activeAssignedJobs >= v.maxActiveJobs) return false;
       return true;

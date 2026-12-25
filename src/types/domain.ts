@@ -308,7 +308,8 @@ export interface PriceResolutionResult {
 }
 
 export interface QuoteRequestPayload {
-  pinCode: string;
+  cityId?: string;
+  pinCode?: string;
   serviceId: string;
   variantId: string;
   addonQuantities: Record<string, number>;
@@ -321,7 +322,7 @@ export interface QuoteBreakdown {
   reason?: string;
   cityId: string;
   cityName: string;
-  pinCode: string;
+  pinCode?: string;
   zoneLabel: string;
   pricingMode: PricingMode;
   pricingSource: 'vendor_override' | 'city_override' | 'base_price' | 'unavailable';
@@ -409,7 +410,7 @@ export interface Booking {
   customerEmail?: string;
   cityId: string;
   cityName: string;
-  pinCode: string;
+  pinCode?: string;
   zoneLabel: string;
   addressLine: string;
   landmark?: string;
@@ -439,6 +440,7 @@ export interface Booking {
   subStatus?: BookingSubStatus;
   paymentMethod: PaymentMethod;
   paymentStatus: PaymentStatus;
+  servicePaymentReceipt?: ServicePaymentReceipt;
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   assignmentMode?: AssignmentPolicy;
@@ -503,4 +505,48 @@ export interface CmsSettings {
   trustBadges: string[];
   faqs: ServiceFAQ[];
   updatedAtIso: string;
+}
+
+export type ServiceRequestStatus = 'pending' | 'contacted' | 'scheduled' | 'closed' | 'cancelled';
+export interface ServiceRequest {
+  id: string;
+  bookingId?: string;
+  trackingCode: string;
+  idempotencyKey: string;
+  cityId: string;
+  cityName: string;
+  serviceId: string;
+  serviceTitle: string;
+  variantId?: string;
+  packageName?: string;
+  addonIds?: string[];
+  addonNames?: string[];
+  pinCode?: string;
+  customerName: string;
+  phone: string;
+  preferredDate?: string;
+  details?: string;
+  status: ServiceRequestStatus;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface CustomerAddress {
+  id: string;
+  label: string;
+  cityId: string;
+  pinCode?: string;
+  addressLine: string;
+  landmark?: string;
+  updatedAtIso: string;
+}
+export interface CustomerProfile {
+  uid: string;
+  addresses: CustomerAddress[];
+}
+export interface ServicePaymentReceipt {
+  reference: string;
+  receivedAtIso: string;
+  amountPaise: number;
+  method: 'cash' | 'upi' | 'card' | 'other';
 }

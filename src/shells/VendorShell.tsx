@@ -82,7 +82,6 @@ interface PartnerAccountPreview {
   email: string;
   status: string;
   supportedCityIds: string[];
-  supportedAreaPins: string[];
 }
 
 const VENDOR_SESSION_STORAGE_KEY = 'tankmanpro_vendor_session_v1';
@@ -149,7 +148,6 @@ export const VendorShell: React.FC<VendorShellProps> = ({
   const [bookingEvents, setBookingEvents] = useState<BookingEvent[]>([]);
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [assignedCities, setAssignedCities] = useState<City[]>([]);
-  const [assignedServiceAreas, setAssignedServiceAreas] = useState<ServiceArea[]>([]);
   const [assignedServices, setAssignedServices] = useState<Service[]>([]);
   const [vendorPriceOverrides, setVendorPriceOverrides] = useState<PriceOverride[]>([]);
 
@@ -244,7 +242,6 @@ export const VendorShell: React.FC<VendorShellProps> = ({
         setBookingEvents(data.bookingEvents || []);
         setNotifications(data.notifications || []);
         setAssignedCities(loadedCities);
-        setAssignedServiceAreas(data.assignedServiceAreas || []);
         setAssignedServices(loadedServices);
         setVendorPriceOverrides(data.vendorPriceOverrides || []);
 
@@ -638,13 +635,6 @@ export const VendorShell: React.FC<VendorShellProps> = ({
 
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
-      // Strictly show only orders for this vendor's authorized PIN code(s)
-      if (vendorProfile?.supportedAreaPins && vendorProfile.supportedAreaPins.length > 0) {
-        if (!vendorProfile.supportedAreaPins.includes(b.pinCode)) {
-          return false;
-        }
-      }
-
       if (jobFilter === 'AWAITING_ACCEPTANCE' && b.status !== 'assigned_to_vendor') {
         return false;
       }
@@ -682,9 +672,9 @@ export const VendorShell: React.FC<VendorShellProps> = ({
         const matchNumber = b.bookingNumber.toLowerCase().includes(q);
         const matchCustomer = b.customerName.toLowerCase().includes(q);
         const matchService = b.serviceTitle.toLowerCase().includes(q);
-        const matchPin = b.pinCode.includes(q);
+        const matchCity = b.cityName.toLowerCase().includes(q);
         const matchZone = b.zoneLabel.toLowerCase().includes(q);
-        if (!matchNumber && !matchCustomer && !matchService && !matchPin && !matchZone) {
+        if (!matchNumber && !matchCustomer && !matchService && !matchCity && !matchZone) {
           return false;
         }
       }
@@ -761,7 +751,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
               </h1>
               <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
                 Sign in with your Admin-assigned Partner Email or Vendor ID to accept jobs,
-                update field execution status, and view city/PIN assignments.
+                update field execution status, and view city/city assignments.
               </p>
             </div>
 
@@ -974,8 +964,8 @@ export const VendorShell: React.FC<VendorShellProps> = ({
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                PINs: <strong className="font-mono">{vendorProfile.supportedAreaPins.join(', ')}</strong>
-              </span>
+                Cities: <strong>{assignedCities.map(city => city.name).join(', ') || 'None'}</strong>
+</span>
             </div>
           </div>
 
@@ -1109,12 +1099,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                     <strong>{assignedCities.map((c) => c.name).join(', ') || 'None'}</strong>
                   </span>
                   <span aria-hidden="true"> · </span>
-                  <span>
-                    Serviceable PINs:{' '}
-                    <strong className="font-mono">
-                      {vendorProfile.supportedAreaPins.join(', ')}
-                    </strong>
-                  </span>
+
                   <span aria-hidden="true"> · </span>
                   <span>Shift: {vendorProfile.workingHoursLabel}</span>
                 </div>
@@ -1247,7 +1232,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                                 <span aria-hidden="true"> · </span>
                                 <span>{b.cityName}</span>
                                 <span aria-hidden="true"> · </span>
-                                <span className="font-mono">PIN {b.pinCode}</span>
+                                <span className="font-mono">{b.cityName}</span>
                               </div>
                               <div className="text-sm font-bold text-slate-950">
                                 {b.serviceTitle} — {b.variantName}
@@ -1303,7 +1288,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                         Active &amp; Scheduled Jobs Queue
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Your accepted and in-progress field assignments across assigned PIN codes.
+                        Your accepted and in-progress field assignments across assigned citys.
                       </p>
                     </div>
                     <button
@@ -1344,7 +1329,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                           <div className="text-xs text-slate-600">
                             <span>Customer: {b.customerName}</span>
                             <span aria-hidden="true"> · </span>
-                            <span className="font-mono">PIN {b.pinCode}</span>
+                            <span className="font-mono">{b.cityName}</span>
                             <span aria-hidden="true"> · </span>
                             <span>{b.addressLine}</span>
                           </div>
@@ -1437,28 +1422,8 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                     Assigned Territory &amp; Service Matrix
                   </h2>
                   <div className="space-y-3 text-xs">
-                    <div>
-                      <div className="font-semibold text-slate-700 mb-1">
-                        Authorized Service Areas ({assignedServiceAreas.length} PIN Codes)
-                      </div>
-                      <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
-                        {assignedServiceAreas.map((area) => (
-                          <div
-                            key={area.pinCode}
-                            className="px-3.5 py-2.5 flex items-center justify-between gap-2"
-                          >
-                            <div>
-                              <span className="font-mono font-bold text-slate-950">
-                                {area.pinCode}
-                              </span>
-                              <span aria-hidden="true"> · </span>
-                              <span className="text-slate-700">{area.zoneLabel}</span>
-                            </div>
-                            <span className="text-slate-500">{area.cityName}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <div><strong className="text-slate-700">Assigned cities</strong>
+                      <p>{assignedCities.map(city => city.name).join(' · ') || 'No assigned cities'}</p></div>
 
                     <div>
                       <div className="font-semibold text-slate-700 mb-1">
@@ -1498,7 +1463,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                   type="search"
                   value={jobSearch}
                   onChange={(e) => setJobSearch(e.target.value)}
-                  placeholder="Search booking #, customer, PIN, service..."
+                  placeholder="Search booking #, customer, city, service..."
                   aria-label="Search assigned bookings"
                   className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
                 />
@@ -1585,7 +1550,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                           <div className="text-xs text-slate-600 mt-0.5">{b.variantName}</div>
                           <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                             <span>
-                              <strong className="font-mono text-slate-700">{b.pinCode}</strong> ·{' '}
+                              <strong className="font-mono text-slate-700">{b.cityName}</strong> ·{' '}
                               {b.preferredDate} ({b.preferredSlot})
                             </span>
                             <span className="font-mono font-bold text-slate-900">
@@ -1618,7 +1583,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                           <span aria-hidden="true"> · </span>
                           <span>{selectedBooking.cityName}</span>
                           <span aria-hidden="true"> · </span>
-                          <span className="font-mono">PIN {selectedBooking.pinCode}</span>
+                          <span className="font-mono">{selectedBooking.cityName}</span>
                           <span aria-hidden="true"> · </span>
                           <span>{selectedBooking.propertyType}</span>
                         </div>
@@ -1812,7 +1777,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                       {selectedBooking.status === 'assigned_to_vendor' && (
                         <div className="space-y-3">
                           <p className="text-xs text-slate-600">
-                            Review the service scope, PIN code ({selectedBooking.pinCode}), and
+                            Review the service scope, service city ({selectedBooking.cityName}), and
                             time slot ({selectedBooking.preferredDate} ·{' '}
                             {selectedBooking.preferredSlot}). Accept to confirm your crew&apos;s
                             dispatch or request reassignment if unavailable.
@@ -2171,7 +2136,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                     </div>
                     <div className="text-slate-500 mt-0.5">
                       {vendorProfile.isAvailable
-                        ? 'Your crew is marked Online and eligible for new bookings in your PIN codes.'
+                        ? 'Your crew is marked Online and eligible for new bookings in your citys.'
                         : 'Your crew is Paused and will not receive automatic bookings.'}
                     </div>
                   </div>
@@ -2264,14 +2229,14 @@ export const VendorShell: React.FC<VendorShellProps> = ({
               </form>
             </section>
 
-            {/* Right 6 Cols: Admin-Assigned Cities, PIN Codes & Services */}
+            {/* Right 6 Cols: Admin-Assigned Cities, city Codes & Services */}
             <section className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-950">
-                  Admin-Assigned Cities, PIN Codes &amp; Services
+                  Admin-Assigned Cities, city Codes &amp; Services
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Territory and service mappings are governed by Main Admin. To expand your PIN
+                  Territory and service mappings are governed by Main Admin. To expand your city
                   code coverage, contact TankmanPro City Operations.
                 </p>
               </div>
@@ -2290,24 +2255,6 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                           <span className="text-slate-500">{c.state}</span>
                         </div>
                         <span className="font-mono text-teal-700">Active Territory</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-bold text-slate-800 mb-2">
-                    Assigned 6-Digit PIN Codes ({assignedServiceAreas.length})
-                  </div>
-                  <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl">
-                    {assignedServiceAreas.map((a) => (
-                      <div key={a.pinCode} className="p-3 flex items-center justify-between gap-2">
-                        <div>
-                          <span className="font-mono font-bold text-slate-950">{a.pinCode}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span className="text-slate-700">{a.zoneLabel}</span>
-                        </div>
-                        <span className="text-slate-500">{a.cityName}</span>
                       </div>
                     ))}
                   </div>
@@ -2568,7 +2515,7 @@ export const VendorShell: React.FC<VendorShellProps> = ({
                           <tr key={b.id} className="hover:bg-slate-50">
                             <td className="py-3 px-3 font-mono font-bold text-slate-950">
                               {b.bookingNumber}
-                              <div className="font-normal text-slate-500">PIN {b.pinCode}</div>
+                              <div className="font-normal text-slate-500">{b.cityName}</div>
                             </td>
                             <td className="py-3 px-3">
                               <div className="font-semibold text-slate-900">{b.serviceTitle}</div>

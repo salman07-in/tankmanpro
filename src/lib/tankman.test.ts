@@ -1,3 +1,4 @@
+import { serviceReceiptHtml } from './customerReceipt.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -747,8 +748,17 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
   assert.ok(customerMsg.includes('TMP-2026-1001'));
   assert.ok(customerMsg.includes('Mechanized Water Tank Cleaning'));
   assert.ok(customerMsg.includes('Salman Khan'));
-  assert.ok(customerMsg.includes('https://tankmanpro.com/track?bookingCode=TMP-2026-1001'));
+  assert.ok(customerMsg.includes('https://tankmanpro.com/account/bookings'));
 
+  assert.equal(serviceReceiptHtml(sampleBooking), null, 'Unpaid booking cannot produce a receipt');
+  const receipt = serviceReceiptHtml({ ...sampleBooking, status:'completed', paymentMethod:'pay_after_service',
+    paymentStatus:'paid', customerName:'<Customer>', servicePaymentReceipt:{
+      reference:'RCPT-FIXTURE', receivedAtIso:'2026-10-23T10:00:00.000Z', method:'cash', amountPaise:59900,
+    } });
+  assert.ok(receipt?.includes('Not a GST tax invoice'));
+  assert.ok(receipt?.includes('&lt;Customer&gt;'));
+  assert.ok(receipt?.includes('Amount received'));
+  assert.ok(!receipt?.includes('<Customer>'));
   // 4. Vendor Dispatch Template
   const vendorDispatchMsg = buildVendorDispatchWhatsApp(
     sampleBooking,
@@ -757,7 +767,8 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
   );
   assert.ok(vendorDispatchMsg.includes('NEW JOB DISPATCH'));
   assert.ok(vendorDispatchMsg.includes('TMP-2026-1001'));
-  assert.ok(vendorDispatchMsg.includes('208001'));
+  assert.ok(vendorDispatchMsg.includes(sampleBooking.cityName));
+  assert.ok(!vendorDispatchMsg.includes('208001'));
 
   // 5. Technician En-Route Template
   const enRouteMsg = buildVendorToCustomerEnRouteWhatsApp(sampleBooking, {
@@ -770,8 +781,9 @@ test('WhatsApp 1-Click Engine: sanitizes Indian phone numbers and builds pre-fil
 
   // 6. Job Completed Template
   const completedMsg = buildCustomerJobCompletedWhatsApp(sampleBooking, 'https://tankmanpro.com');
-  assert.ok(completedMsg.includes('SERVICE COMPLETED'));
-  assert.ok(completedMsg.includes('7-Day TankmanPro Service Guarantee'));
+  assert.ok(completedMsg.includes('Booking received'));
+  assert.ok(completedMsg.includes('wait for the team to confirm'));
+  assert.ok(!completedMsg.includes('invoice'));
 });
 
 test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP card, and HTML structured data', () => {
@@ -791,7 +803,7 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
   assert.ok(llms.startsWith('# TankmanPro'), 'llms.txt must have top-level # heading');
   assert.ok(llms.includes('> '), 'llms.txt must have summary quote');
   assert.ok(llms.includes('[Services Catalog](https://wheat-wallaby-789247.hostingersite.com/services)'));
-  assert.ok(llms.includes('+91 96481 75639'));
+  assert.ok(llms.includes('/booking-request'));
 
   // 4. MCP Server Card
   const serverCard = JSON.parse(fs.readFileSync(path.resolve('public/.well-known/mcp/server-card.json'), 'utf8'));
@@ -807,9 +819,9 @@ test('Agent-Readiness & Discovery: validates robots.txt, sitemap, llms.txt, MCP 
   assert.ok(indexHtml.includes('"HomeAndConstructionBusiness"') || indexHtml.includes('"LocalBusiness"'), 'Missing LocalBusiness schema');
   assert.ok(indexHtml.includes('"sameAs"'), 'Missing sameAs external profiles');
   assert.ok(indexHtml.includes('https://instagram.com/tankmanpro'));
-  assert.ok(indexHtml.includes('https://wa.me/919648175639'));
-  assert.ok(indexHtml.includes('tel:+919648175639'), 'Missing machine-readable tel: link');
-  assert.ok(indexHtml.includes('mailto:support@tankmanpro.com'), 'Missing machine-readable mailto: link');
+  assert.ok(indexHtml.includes('href="/booking-request"'));
+  assert.doesNotMatch(indexHtml, /PIN code|PIN-level|name="pin"/i);
+  assert.doesNotMatch(indexHtml, /paymentAccepted|Razorpay|wa\.me|mailto:/i, 'Static metadata must not imply active checkout or publish direct contact details');
   assert.ok(indexHtml.includes('href="/about"'), 'Missing about link');
   assert.ok(indexHtml.includes('href="/contact"'), 'Missing contact link');
   assert.ok(indexHtml.includes('href="/terms"'), 'Missing terms link');

@@ -21,7 +21,7 @@ import type {
   Vendor,
   VendorOfferOption,
 } from '../types/domain.ts';
-import { lookupPinCoverage } from './portalRouting.ts';
+import { lookupCityCoverage, lookupPinCoverage } from './portalRouting.ts';
 
 /**
  * Formats integer paise into Indian Rupee display format (e.g., 79900 -> "₹799").
@@ -176,7 +176,7 @@ export function listEligibleVendorOffers(params: {
   service: Service;
   variantId: string;
   cityId: string;
-  pinCode: string;
+  pinCode?: string;
   vendors: Vendor[];
   priceOverrides: PriceOverride[];
 }): VendorOfferOption[] {
@@ -184,9 +184,9 @@ export function listEligibleVendorOffers(params: {
 
   const eligibleVendors = vendors.filter(
     (v) =>
-      v.status === 'active' &&
+      v.status === 'active' && v.isAvailable !== false &&
       v.supportedCityIds.includes(cityId) &&
-      v.supportedAreaPins.includes(pinCode) &&
+      (!pinCode || v.supportedAreaPins.includes(pinCode)) &&
       v.supportedServiceIds.includes(service.id) &&
       v.activeAssignedJobs < v.maxActiveJobs
   );
@@ -357,12 +357,12 @@ export function calculateAuthoritativeQuote(params: {
     nowIso,
   } = params;
 
-  const pinLookup = lookupPinCoverage(request.pinCode, cities, serviceAreas);
+  const pinLookup = request.cityId !== undefined ? lookupCityCoverage(request.cityId, cities) : lookupPinCoverage(request.pinCode || '', cities, serviceAreas);
   const service = services.find((s) => s.id === request.serviceId);
 
   const emptyExpiry = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
-  if (!pinLookup.serviceable || !pinLookup.city || !pinLookup.serviceArea) {
+  if (!pinLookup.serviceable || !pinLookup.city) {
     return {
       bookable: false,
       reason: pinLookup.message,
@@ -396,8 +396,8 @@ export function calculateAuthoritativeQuote(params: {
       reason: 'Requested service was not found.',
       cityId: pinLookup.city.id,
       cityName: pinLookup.city.name,
-      pinCode: pinLookup.pinCode,
-      zoneLabel: pinLookup.serviceArea.zoneLabel,
+      pinCode: pinLookup.pinCode || undefined,
+      zoneLabel: pinLookup.serviceArea?.zoneLabel || pinLookup.city.name,
       pricingMode: 'city_fixed',
       pricingSource: 'unavailable',
       serviceId: request.serviceId,
@@ -427,8 +427,8 @@ export function calculateAuthoritativeQuote(params: {
       reason: 'Please select an eligible vendor offer for this service in your city.',
       cityId: pinLookup.city.id,
       cityName: pinLookup.city.name,
-      pinCode: pinLookup.pinCode,
-      zoneLabel: pinLookup.serviceArea.zoneLabel,
+      pinCode: pinLookup.pinCode || undefined,
+      zoneLabel: pinLookup.serviceArea?.zoneLabel || pinLookup.city.name,
       pricingMode,
       pricingSource: 'unavailable',
       serviceId: service.id,
@@ -456,17 +456,17 @@ export function calculateAuthoritativeQuote(params: {
         v.uid === request.selectedVendorUid &&
         v.status === 'active' &&
         v.supportedCityIds.includes(pinLookup.city!.id) &&
-        v.supportedAreaPins.includes(pinLookup.pinCode) &&
+        (!pinLookup.pinCode || v.supportedAreaPins.includes(pinLookup.pinCode)) &&
         v.supportedServiceIds.includes(service.id)
     );
     if (!selectedVendor) {
       return {
         bookable: false,
-        reason: 'Selected vendor is not eligible for this PIN code and service.',
+        reason: 'Selected vendor is not eligible for this city and service.',
         cityId: pinLookup.city.id,
         cityName: pinLookup.city.name,
-        pinCode: pinLookup.pinCode,
-        zoneLabel: pinLookup.serviceArea.zoneLabel,
+        pinCode: pinLookup.pinCode || undefined,
+        zoneLabel: pinLookup.serviceArea?.zoneLabel || pinLookup.city.name,
         pricingMode,
         pricingSource: 'unavailable',
         serviceId: service.id,
@@ -502,8 +502,8 @@ export function calculateAuthoritativeQuote(params: {
       reason: priceRes.reason || 'Price not configured for this location.',
       cityId: pinLookup.city.id,
       cityName: pinLookup.city.name,
-      pinCode: pinLookup.pinCode,
-      zoneLabel: pinLookup.serviceArea.zoneLabel,
+      pinCode: pinLookup.pinCode || undefined,
+      zoneLabel: pinLookup.serviceArea?.zoneLabel || pinLookup.city.name,
       pricingMode,
       pricingSource: 'unavailable',
       serviceId: service.id,
@@ -577,8 +577,8 @@ export function calculateAuthoritativeQuote(params: {
     bookable: true,
     cityId: pinLookup.city.id,
     cityName: pinLookup.city.name,
-    pinCode: pinLookup.pinCode,
-    zoneLabel: pinLookup.serviceArea.zoneLabel,
+    pinCode: pinLookup.pinCode || undefined,
+    zoneLabel: pinLookup.serviceArea?.zoneLabel || pinLookup.city.name,
     pricingMode,
     pricingSource: priceRes.pricingSource,
     serviceId: service.id,

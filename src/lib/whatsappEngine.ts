@@ -47,9 +47,9 @@ export function buildWhatsAppLink(phone: string, text: string): string {
 /**
  * Resolves the portal tracking URL for inclusion in WhatsApp messages
  */
-function resolveTrackingUrl(bookingCode: string, origin?: string): string {
+function resolveTrackingUrl(origin?: string): string {
   const base = origin || (typeof window !== 'undefined' ? window.location.origin : 'https://tankmanpro.com');
-  return `${base}/track?bookingCode=${encodeURIComponent(bookingCode)}`;
+  return `${base}/account/bookings`;
 }
 
 /**
@@ -67,39 +67,21 @@ function resolveVendorPortalUrl(origin?: string): string {
 /**
  * Template: Booking Confirmed (Send to Customer)
  */
-export function buildCustomerBookingConfirmedWhatsApp(
-  booking: Booking,
-  origin?: string
-): string {
-  const trackingUrl = resolveTrackingUrl(booking.bookingCode || booking.bookingNumber, origin);
-  const totalAmount = formatPaiseToInr(booking.quoteSnapshot?.finalTotalPaise || 0);
-  const payMode =
-    booking.paymentStatus === 'paid'
-      ? 'Paid Online (Verified via Razorpay ✅)'
-      : 'Pay After Service (Cash / UPI on Site)';
+export function buildCustomerBookingConfirmedWhatsApp(booking: Booking, origin?: string): string {
+  const bookingConfirmed = ['vendor_accepted','in_progress','completed'].includes(booking.status);
+  const title = bookingConfirmed ? 'Appointment update' : 'Booking received';
+  const payment = booking.servicePaymentReceipt && booking.paymentStatus === 'paid' ? 'Payment receipt available'
+    : booking.paymentStatus === 'paid' && booking.paymentMethod === 'razorpay_online' ? 'Online payment recorded'
+    : booking.paymentMethod === 'pay_after_service' ? 'Pay after service' : 'Payment not yet recorded';
+  return `TankmanPro | ${title}
 
-  return `💧 *TANKMANPRO — BOOKING CONFIRMATION* 💧
-
-Dear *${booking.customerName}*,
-
-Thank you for choosing TankmanPro. Your appointment for mechanized hygiene service has been confirmed.
-
-📋 *Booking ID:* ${booking.bookingNumber}
-🛠 *Service Package:* ${booking.serviceTitle} (${booking.variantName})
-📅 *Scheduled Date:* ${booking.preferredDate}
-⏰ *Time Slot:* ${booking.preferredSlot}
-📍 *Service Address:* ${booking.addressLine}, ${booking.cityName} (${booking.pinCode})
-💰 *Total Amount:* ${totalAmount}
-💳 *Payment Mode:* ${payMode}
-
-${booking.assignedVendorName ? `👨‍🔧 *Assigned Partner:* ${booking.assignedVendorName}\n` : ''}📲 *Track Live Status & Service Details:*
-${trackingUrl}
-
-Our verified crew will arrive equipped with commercial mechanized cleaning machinery and eco-safe sanitization kits.
-
-For any assistance or rescheduling requests, please reach our helpline: +91 96481 75639
-Warm regards,
-*Team TankmanPro* 🛡`;
+Hi ${booking.customerName}, here is an update for ${booking.serviceTitle} (${booking.variantName}).
+Booking reference: ${booking.bookingNumber}
+Status: ${booking.status.replace(/_/g, ' ')}
+${bookingConfirmed ? 'Scheduled' : 'Requested'}: ${booking.preferredDate}, ${booking.preferredSlot}
+Total on record: ${formatPaiseToInr(booking.quoteSnapshot?.finalTotalPaise || 0)}
+Payment: ${payment}
+${bookingConfirmed ? '' : 'Please wait for the team to confirm the appointment.\n'}Track using the private code from your booking confirmation: ${resolveTrackingUrl(origin)}`;
 }
 
 /**
@@ -110,7 +92,7 @@ export function buildCustomerTechnicianAssignedWhatsApp(
   vendor: { displayName: string; phone: string; vendorCode?: string },
   origin?: string
 ): string {
-  const trackingUrl = resolveTrackingUrl(booking.bookingCode || booking.bookingNumber, origin);
+  const trackingUrl = resolveTrackingUrl(origin);
 
   return `👨‍🔧 *TANKMANPRO — TECHNICIAN ASSIGNED* 👨‍🔧
 
@@ -134,25 +116,15 @@ Helpline: +91 96481 75639
 /**
  * Template: Job Completed & 7-Day Guarantee (Send to Customer)
  */
-export function buildCustomerJobCompletedWhatsApp(
-  booking: Booking,
-  origin?: string
-): string {
-  const trackingUrl = resolveTrackingUrl(booking.bookingCode || booking.bookingNumber, origin);
+export function buildCustomerJobCompletedWhatsApp(booking: Booking, origin?: string): string {
+  if (booking.status !== 'completed') return buildCustomerBookingConfirmedWhatsApp(booking, origin);
+  const receipt = booking.paymentStatus === 'paid' && booking.servicePaymentReceipt
+    ? 'Your recorded-payment receipt is available under My Bookings.' : 'No pay-after-service receipt is available until the payment is recorded.';
+  return `TankmanPro | Service completed
 
-  return `✅ *TANKMANPRO — SERVICE COMPLETED* ✅
-
-Dear *${booking.customerName}*,
-
-Your *${booking.serviceTitle}* service has been successfully completed!
-
-📋 *Booking ID:* ${booking.bookingNumber}
-🛡 *Quality Warranty:* 7-Day TankmanPro Service Guarantee Active
-🧾 *Digital Invoice & Record:* ${trackingUrl}
-
-Your feedback helps us maintain our quality standards. Please take a moment to rate our service on the link above.
-
-Thank you for choosing TankmanPro — India's Mechanized Hygiene Specialists. 💧`;
+Hi ${booking.customerName}, your ${booking.serviceTitle} booking ${booking.bookingNumber} is marked completed.
+${receipt}
+Use your private tracking code under My Bookings: ${resolveTrackingUrl(origin)}`;
 }
 
 // ============================================================================
@@ -177,10 +149,9 @@ Aapke Partner account par naya job assign kiya gaya hai:
 
 📋 *Booking Number:* ${booking.bookingNumber}
 🛠 *Service:* ${booking.serviceTitle} (${booking.variantName})
-📍 *Area PIN:* PIN ${booking.pinCode} · ${booking.cityName}
+📍 *Service city:* ${booking.cityName}
 📅 *Date & Slot:* ${booking.preferredDate} (${booking.preferredSlot})
-👤 *Customer:* ${booking.customerName} (${booking.customerPhone})
-🏠 *Address:* ${booking.addressLine}
+Customer contact and address are available in the Partner Portal after accepting the job.
 💰 *Order Value:* ${totalAmount} (${booking.paymentStatus === 'paid' ? 'PREPAID' : 'COLLECT COD'})
 
 Kripya Partner Portal me login karke booking turant ACCEPT karein:

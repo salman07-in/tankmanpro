@@ -28,7 +28,7 @@ import type {
   ServiceArea,
   Vendor,
 } from '../types/domain.ts';
-import { isValidIndianPin, lookupPinCoverage } from './portalRouting.ts';
+import { isValidIndianPin, lookupCityCoverage, lookupPinCoverage } from './portalRouting.ts';
 import {
   calculateAuthoritativeQuote,
   listEligibleVendorOffers,
@@ -76,12 +76,13 @@ export interface DispatchDecision {
 export interface CreateCustomerBookingInput {
   idempotencyKey?: string;
   customerUid?: string;
+  cityId?: string;
   customerName: string;
   customerPhone: string;
   customerEmail?: string;
   addressLine: string;
   landmark?: string;
-  pinCode: string;
+  pinCode?: string;
   serviceId: string;
   variantId: string;
   addonQuantities?: Record<string, number>;
@@ -169,7 +170,7 @@ export function evaluateVendorsForSlotAndService(params: {
   service: Service;
   variantId: string;
   cityId: string;
-  pinCode: string;
+  pinCode?: string;
   scheduledDate: string;
   timeWindow: string;
   vendors: Vendor[];
@@ -221,7 +222,7 @@ export function evaluateVendorsForSlotAndService(params: {
         disqualificationReason: `Vendor does not cover city ${cityId}.`,
       };
     }
-    if (!vendor.supportedAreaPins.includes(pinCode)) {
+    if (pinCode && !vendor.supportedAreaPins.includes(pinCode)) {
       return {
         vendor,
         eligible: false,
@@ -349,7 +350,7 @@ export function evaluateSlotsForDate(params: {
   service: Service;
   variantId: string;
   cityId: string;
-  pinCode: string;
+  pinCode?: string;
   scheduledDate: string;
   vendors: Vendor[];
   existingBookings: Booking[];
@@ -390,7 +391,7 @@ export function selectVendorByDispatchPolicy(params: {
   policy: AssignmentPolicy;
   existingBookings: Booking[];
   cityId: string;
-  pinCode: string;
+  pinCode?: string;
   preferredVendorUid?: string;
 }): DispatchDecision {
   const {
@@ -429,7 +430,7 @@ export function selectVendorByDispatchPolicy(params: {
       eligibleVendors,
       customerMessage:
         'Your booking is confirmed and queued for Main Admin dispatch verification. You will be notified as soon as a specialist is assigned.',
-      adminAlertReason: `Booking held under Manual Admin Assignment policy (${eligibleVendors.length} eligible vendor(s) in PIN ${pinCode}).`,
+      adminAlertReason: `Booking held under Manual Admin Assignment policy (${eligibleVendors.length} eligible vendor(s) in the selected city).`,
     };
   }
 
@@ -443,7 +444,7 @@ export function selectVendorByDispatchPolicy(params: {
       eligibleVendors: [],
       customerMessage:
         'Your booking request has been recorded and routed to TankmanPro Admin Review because all partner crews in your PIN code are currently at capacity for this slot.',
-      adminAlertReason: `No eligible vendor with open slot capacity found for PIN ${pinCode} (${cityId}). Immediate Admin review required.`,
+      adminAlertReason: `No eligible vendor with open slot capacity found for city ${cityId}. Immediate Admin review required.`,
     };
   }
 
@@ -542,7 +543,7 @@ export function createCustomerBookingTransaction(params: {
     nowIso = new Date().toISOString(),
   } = params;
 
-  const pinCode = (input.pinCode || '').trim();
+  const pinCode = input.cityId !== undefined ? undefined : (input.pinCode || '').trim();
   const customerName = (input.customerName || '').trim();
   const customerPhoneClean = (input.customerPhone || '').replace(/\D/g, '').slice(-10);
   const customerEmail = (input.customerEmail || '').trim() || undefined;
@@ -553,7 +554,7 @@ export function createCustomerBookingTransaction(params: {
   const customerNotes = (input.customerNotes || '').trim() || undefined;
 
   // Step 1: Verify PIN code & city serviceability
-  if (!isValidIndianPin(pinCode)) {
+  if (input.cityId === undefined && !isValidIndianPin(pinCode || '')) {
     return {
       ok: false,
       errorCode: 'UNSERVICEABLE_PIN',
@@ -561,8 +562,8 @@ export function createCustomerBookingTransaction(params: {
     };
   }
 
-  const pinResolution = lookupPinCoverage(pinCode, cities, serviceAreas);
-  if (!pinResolution.serviceable || !pinResolution.city || !pinResolution.serviceArea) {
+  const pinResolution = input.cityId !== undefined ? lookupCityCoverage(input.cityId, cities) : lookupPinCoverage(pinCode || '', cities, serviceAreas);
+  if (!pinResolution.serviceable || !pinResolution.city) {
     return {
       ok: false,
       errorCode: 'UNSERVICEABLE_PIN',
@@ -573,7 +574,7 @@ export function createCustomerBookingTransaction(params: {
   }
 
   const city = pinResolution.city;
-  const area = pinResolution.serviceArea;
+  const zoneLabel = pinResolution.serviceArea?.zoneLabel || city.name;
 
   // Step 2: Verify service & package variant
   const service = services.find((s) => s.id === input.serviceId && s.status === 'published');
@@ -581,7 +582,7 @@ export function createCustomerBookingTransaction(params: {
     return {
       ok: false,
       errorCode: 'SERVICE_UNAVAILABLE',
-      error: `Selected service is not active or not available in ${city.name} (${pinCode}).`,
+      error: `Selected service is not active or not available in ${city.name}.`,
     };
   }
 
@@ -633,25 +634,21 @@ export function createCustomerBookingTransaction(params: {
 
   // Step 6a: Idempotency / Retry Duplicate Guard
   const normalizedPhoneDisplay = `+91 ${customerPhoneClean}`;
-  const existingDuplicate = existingBookings.find((b) => {
-    if (
-      input.idempotencyKey &&
-      b.idempotencyKey &&
-      b.idempotencyKey === input.idempotencyKey
-    ) {
-      return true;
-    }
-    const sameCore =
-      b.customerPhone.replace(/\D/g, '').slice(-10) === customerPhoneClean &&
-      b.serviceId === service.id &&
-      b.variantId === variant.id &&
-      (b.scheduledDate || b.preferredDate) === scheduledDate &&
-      (b.timeWindow || b.preferredSlot) === timeWindow &&
-      b.pinCode === pinCode &&
-      b.status !== 'cancelled' &&
-      b.status !== 'refunded';
-    return sameCore;
-  });
+  const sameBooking = (b: Booking) =>
+    b.customerPhone.replace(/\D/g, '').slice(-10) === customerPhoneClean &&
+    b.serviceId === service.id && b.variantId === variant.id &&
+    (b.scheduledDate || b.preferredDate) === scheduledDate &&
+    (b.timeWindow || b.preferredSlot) === timeWindow && b.cityId === city.id &&
+    b.addressLine === addressLine && (pinCode === undefined || b.pinCode === pinCode);
+  const keyed = input.idempotencyKey
+    ? existingBookings.find(b => b.idempotencyKey === input.idempotencyKey) : undefined;
+  if (keyed && !sameBooking(keyed)) {
+    return { ok:false, errorCode:'INVALID_CUSTOMER_DETAILS', error:'Use a new checkout to change booking details.' };
+  }
+  // A guessed phone/city/date is never enough to retrieve another customer's booking.
+  const existingDuplicate = keyed || (input.customerUid
+    ? existingBookings.find(b => b.customerUid === input.customerUid && sameBooking(b) &&
+      b.status !== 'cancelled' && b.status !== 'refunded') : undefined);
 
   if (existingDuplicate) {
     const dupSnapshot: BookingPriceSnapshot = existingDuplicate.priceSnapshot || {
@@ -702,6 +699,7 @@ export function createCustomerBookingTransaction(params: {
 
   const quote = calculateAuthoritativeQuote({
     request: {
+      cityId: input.cityId,
       pinCode,
       serviceId: service.id,
       variantId: variant.id,
@@ -827,7 +825,7 @@ export function createCustomerBookingTransaction(params: {
     cityId: city.id,
     cityName: city.name,
     pinCode,
-    zoneLabel: area.zoneLabel,
+    zoneLabel,
     addressLine,
     landmark,
     propertyType: 'residential',
@@ -869,9 +867,9 @@ export function createCustomerBookingTransaction(params: {
       ? 'customer_booking_created_and_dispatched'
       : 'customer_booking_created_pending_admin_review',
     note: dispatchDecision.assignedVendor
-      ? `Booking created by ${customerName} (${pinCode}) and assigned to ${dispatchDecision.assignedVendor.displayName} via ${dispatchDecision.assignmentPolicyUsed} policy.`
+      ? `Booking created by ${customerName} (${city.name}) and assigned to ${dispatchDecision.assignedVendor.displayName} via ${dispatchDecision.assignmentPolicyUsed} policy.`
       : dispatchDecision.adminAlertReason ||
-        `Booking created by ${customerName} (${pinCode}) and queued for Admin review.`,
+        `Booking created by ${customerName} (${city.name}) and queued for Admin review.`,
     createdAtIso: nowIso,
   };
 
@@ -884,7 +882,7 @@ export function createCustomerBookingTransaction(params: {
       recipientRole: 'vendor',
       recipientUid: dispatchDecision.assignedVendor.uid,
       title: `New Booking Assigned: ${newBooking.bookingCode}`,
-      message: `${newBooking.serviceTitle} (${newBooking.variantName}) in ${newBooking.zoneLabel} (${newBooking.pinCode}) for ${newBooking.scheduledDate} · ${newBooking.timeWindow}. Please accept in your Job Console to unlock customer contact details.`,
+      message: `${newBooking.serviceTitle} (${newBooking.variantName}) in ${newBooking.cityName} for ${newBooking.scheduledDate} · ${newBooking.timeWindow}. Please accept in your Job Console to unlock customer contact details.`,
       bookingId: newBooking.id,
       bookingCode: newBooking.bookingCode,
       type: 'vendor_assigned',
@@ -898,7 +896,7 @@ export function createCustomerBookingTransaction(params: {
       recipientRole: 'admin',
       recipientUid: 'ALL_ADMINS',
       title: `New Booking Dispatched (${newBooking.bookingCode})`,
-      message: `${customerName} booked ${newBooking.serviceTitle} in ${city.name} (${pinCode}). Assigned to ${dispatchDecision.assignedVendor.displayName} via ${dispatchDecision.assignmentPolicyUsed}.`,
+      message: `${customerName} booked ${newBooking.serviceTitle} in ${city.name}. Assigned to ${dispatchDecision.assignedVendor.displayName} via ${dispatchDecision.assignmentPolicyUsed}.`,
       bookingId: newBooking.id,
       bookingCode: newBooking.bookingCode,
       type: 'booking_created',
@@ -914,7 +912,7 @@ export function createCustomerBookingTransaction(params: {
       title: `Admin Review Required: ${newBooking.bookingCode}`,
       message:
         dispatchDecision.adminAlertReason ||
-        `New booking ${newBooking.bookingCode} in ${city.name} (${pinCode}) requires manual vendor assignment.`,
+        `New booking ${newBooking.bookingCode} in ${city.name} requires manual vendor assignment.`,
       bookingId: newBooking.id,
       bookingCode: newBooking.bookingCode,
       type: 'system_alert',

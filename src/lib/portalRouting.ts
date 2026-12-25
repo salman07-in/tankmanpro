@@ -236,3 +236,11 @@ export function lookupPinCoverage(
     message: `Available in ${matchedArea.zoneLabel}, ${matchedCity.name} (${pinCode}).`,
   };
 }
+
+
+/** City selection for new workflows; historical postal lookup remains read-compatible. */
+export function lookupCityCoverage(cityId: string, cities: City[]): PinLookupResult {
+  const city = cities.find(item => item.id === cityId && item.active && !item.isDemo);
+  return { pinCode: '', validFormat: Boolean(city), serviceable: Boolean(city), city,
+    message: city ? 'Selected city: ' + city.name + '.' : 'Select an active service city.' };
+}

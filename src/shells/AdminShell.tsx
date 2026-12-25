@@ -1,3 +1,5 @@
+import { downloadServiceReceipt } from '../lib/customerReceipt.ts';
+import type { ServiceRequest, ServiceRequestStatus } from '../types/domain.ts';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShieldCheck,
@@ -102,6 +104,7 @@ interface AdminShellProps {
 type AdminSection =
   | 'dashboard'
   | 'bookings'
+  | 'requests'
   | 'services'
   | 'cities-pins'
   | 'vendors'
@@ -165,6 +168,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const activeSection: AdminSection = useMemo(() => {
     const clean = internalPath.replace(/^\/+/, '').split('/')[0];
     if (clean === 'bookings') return 'bookings';
+    if (clean === 'requests') return 'requests';
     if (clean === 'services') return 'services';
     if (clean === 'cities-pins' || clean === 'cities' || clean === 'pins') return 'cities-pins';
     if (clean === 'vendors') return 'vendors';
@@ -184,6 +188,16 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const [bookingEvents, setBookingEvents] = useState<BookingEvent[]>([]);
   const [notifications, setNotifications] = useState<PortalNotification[]>([]);
   const [cmsSettings, setCmsSettings] = useState<CmsSettings | null>(null);
+  const [serviceRequests, setServiceRequests] = useState<Array<Omit<ServiceRequest, 'trackingCode' | 'idempotencyKey'>>>([]);
+  const [collectedMethod, setCollectedMethod] = useState('cash');
+  const [confirmCollection, setConfirmCollection] = useState(false);
+  const [recordingCollection, setRecordingCollection] = useState(false);
+  const [schedulingEnabled, setSchedulingEnabled] = useState(false);
+  useEffect(() => {
+    fetch('/api/config/status').then(r=>r.json()).then(data=>setSchedulingEnabled(data.adminRequestSchedulingEnabled===true)).catch(()=>{});
+  }, []);
+  const [schedulingRequest, setSchedulingRequest] = useState('');
+  const [updatingRequest, setUpdatingRequest] = useState<string | null>(null);
   const [waitlistEntries, setWaitlistEntries] = useState<WaitlistEntry[]>([]);
   const [isLoadingState, setIsLoadingState] = useState(false);
 
@@ -224,20 +238,10 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const [poVendorUid, setPoVendorUid] = useState('');
   const [poAmountRupees, setPoAmountRupees] = useState('499');
 
-  // Cities & PIN Codes State
-  const [pinSearch, setPinSearch] = useState('');
-  const [pinCityFilter, setPinCityFilter] = useState('ALL');
+  // Cities State
   const [newCityName, setNewCityName] = useState('');
   const [newCityState, setNewCityState] = useState('Uttar Pradesh');
   const [newCityPhone, setNewCityPhone] = useState('+91 96481 75639');
-  const [newPinCode, setNewPinCode] = useState('');
-  const [newPinCityId, setNewPinCityId] = useState('city_kanpur');
-  const [newPinZone, setNewPinZone] = useState('');
-  const [csvText, setCsvText] = useState(
-    'pinCode,cityName,state,zoneLabel,active\n208012,Kanpur,Uttar Pradesh,Gumti No. 5 & Lajpat Nagar,true\n208024,Kanpur,Uttar Pradesh,Kakadeo & Ratanlal Nagar,true\n226001,Lucknow,Uttar Pradesh,Hazratganj & Vidhan Sabha Marg,true'
-  );
-  const [csvPreviewResult, setCsvPreviewResult] = useState<PinCsvValidationResult | null>(null);
-  const [allowConflictOverride, setAllowConflictOverride] = useState(false);
 
   // Vendor Management State
   const [vendorSearch, setVendorSearch] = useState('');
@@ -249,7 +253,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   // Booking Management State
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingCityFilter, setBookingCityFilter] = useState('ALL');
-  const [bookingPinFilter, setBookingPinFilter] = useState('');
   const [bookingServiceFilter, setBookingServiceFilter] = useState('ALL');
   const [bookingVendorFilter, setBookingVendorFilter] = useState('ALL');
   const [bookingStatusFilter, setBookingStatusFilter] = useState('ALL');
@@ -362,6 +365,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       setCmsSettings(data.cmsSettings || null);
       setCmsDraft(data.cmsSettings || null);
       setWaitlistEntries(data.waitlistEntries || []);
+      setServiceRequests(data.serviceRequests || []);
 
       // Also refresh persistent database metrics
       try {
@@ -549,7 +553,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
       if (bookingCityFilter !== 'ALL' && b.cityId !== bookingCityFilter) return false;
-      if (bookingPinFilter.trim() && !b.pinCode.includes(bookingPinFilter.trim())) return false;
       if (bookingServiceFilter !== 'ALL' && b.serviceId !== bookingServiceFilter) return false;
       if (bookingVendorFilter !== 'ALL') {
         if (bookingVendorFilter === 'UNASSIGNED' && b.assignedVendorUid) return false;
@@ -566,7 +569,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           b.customerName.toLowerCase().includes(q) ||
           b.customerPhone.toLowerCase().includes(q) ||
           b.serviceTitle.toLowerCase().includes(q) ||
-          b.pinCode.includes(q);
+          b.cityName.toLowerCase().includes(q);
         if (!match) return false;
       }
       return true;
@@ -574,7 +577,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   }, [
     bookings,
     bookingCityFilter,
-    bookingPinFilter,
     bookingServiceFilter,
     bookingVendorFilter,
     bookingStatusFilter,
@@ -603,7 +605,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
 
   const eligibleVendorsForSelectedBooking = useMemo(() => {
     if (!selectedBooking) return [];
-    return findEligibleVendorsForBooking(selectedBooking, vendors);
+    return findEligibleVendorsForBooking({ ...selectedBooking, pinCode: undefined }, vendors);
   }, [selectedBooking, vendors]);
 
   // Service Actions
@@ -774,7 +776,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     }
   };
 
-  // City & PIN Actions
+  // City Actions
   const handleAddCity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCityName.trim() || !newCityState.trim()) return;
@@ -819,7 +821,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const handleDeleteCity = async (cityId: string, cityName: string) => {
     if (
       !window.confirm(
-        `Are you sure you want to delete city "${cityName}" and all its mapped PIN areas? This action cannot be undone.`
+        `Are you sure you want to delete city "${cityName}" ? This action cannot be undone.`
       )
     ) {
       return;
@@ -842,84 +844,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     }
   };
 
-  const handleAddPinCode = async (e: React.FormEvent, forceOverrideConflict = false) => {
-    e.preventDefault();
-    try {
-      const data = await adminFetch('/api/admin/service-areas', {
-        method: 'POST',
-        body: JSON.stringify({
-          pinCode: newPinCode.trim(),
-          cityId: newPinCityId,
-          zoneLabel: newPinZone.trim(),
-          active: true,
-          forceOverrideConflict,
-        }),
-      });
-      await syncDocToFirestore('service_areas', data.serviceArea.pinCode, data.serviceArea);
-      setNewPinCode('');
-      setNewPinZone('');
-      showToast('success', data.message);
-      await loadAdminState();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Failed to save PIN code.');
-    }
-  };
-
-  const handleTogglePinArea = async (area: ServiceArea) => {
-    try {
-      const data = await adminFetch('/api/admin/service-areas', {
-        method: 'POST',
-        body: JSON.stringify({
-          pinCode: area.pinCode,
-          cityId: area.cityId,
-          zoneLabel: area.zoneLabel,
-          active: !area.active,
-          forceOverrideConflict: true,
-        }),
-      });
-      await syncDocToFirestore('service_areas', data.serviceArea.pinCode, data.serviceArea);
-      showToast('success', data.message);
-      await loadAdminState();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'Failed to update PIN status.');
-    }
-  };
-
-  const handlePreviewCsv = async () => {
-    try {
-      const data = await adminFetch('/api/admin/service-areas/import-csv', {
-        method: 'POST',
-        body: JSON.stringify({ csvText, mode: 'preview' }),
-      });
-      setCsvPreviewResult(data.validation);
-      showToast(
-        'success',
-        `CSV Validated: ${data.validation.summary.validCount} valid, ${data.validation.summary.conflictCount} conflict(s), ${data.validation.summary.invalidCount} invalid.`
-      );
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'CSV validation failed.');
-    }
-  };
-
-  const handleCommitCsv = async () => {
-    try {
-      const data = await adminFetch('/api/admin/service-areas/import-csv', {
-        method: 'POST',
-        body: JSON.stringify({
-          csvText,
-          mode: 'commit',
-          allowConflictOverride,
-        }),
-      });
-      setCsvPreviewResult(data.validation);
-      showToast('success', data.message);
-      await loadAdminState();
-    } catch (err) {
-      showToast('error', err instanceof Error ? err.message : 'CSV commit failed.');
-    }
-  };
-
-  // Vendor Actions
   const handleSaveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingVendor || !editingVendor.displayName || !editingVendor.email || !editingVendor.phone) {
@@ -1224,7 +1148,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                 Sign in to Main Admin
               </h1>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Control cities, 6-digit PIN code serviceability, services & tariffs, vendor KYC,
+                Control service cities, services & tariffs, vendor KYC,
                 and real-time booking dispatch.
               </p>
             </div>
@@ -1346,6 +1270,8 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       path: '/dashboard',
       icon: <LayoutDashboard className="w-4 h-4" />,
     },
+    { id: 'requests', label: 'Booking Requests', path: '/requests', icon: <CalendarCheck className="w-4 h-4" />,
+      badge: serviceRequests.filter(request => request.status === 'pending').length },
     {
       id: 'bookings',
       label: 'Bookings & Dispatch',
@@ -1364,10 +1290,10 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     },
     {
       id: 'cities-pins',
-      label: 'Cities & PIN Codes',
+      label: 'Cities',
       path: '/cities-pins',
       icon: <MapPin className="w-4 h-4" />,
-      badge: serviceAreas.filter((a) => a.active).length,
+      badge: cities.filter(city => city.active && !city.isDemo).length,
     },
     {
       id: 'vendors',
@@ -1467,7 +1393,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-extrabold text-slate-950 tracking-tight capitalize">
               {activeSection === 'cities-pins'
-                ? 'Cities & 6-Digit PIN Codes'
+                ? 'Cities'
                 : activeSection === 'cms'
                   ? 'Website CMS & Coupons'
                   : activeSection}
@@ -1792,7 +1718,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       City-Wise Booking & Revenue Statistics
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Live breakdown of PIN coverage, active vendors, booking status counts, and
+                      Live breakdown by city, active vendors, booking status counts, and
                       recorded revenue by city.
                     </p>
                   </div>
@@ -1801,7 +1727,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                     onClick={() => onNavigate(linkTo('/cities-pins'))}
                     className="text-xs font-bold text-teal-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <span>Manage Cities & PINs</span>
+                    <span>Manage cities</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
@@ -1812,7 +1738,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                         <th className="py-3 px-4">City & State</th>
                         <th className="py-3 px-3">Status</th>
-                        <th className="py-3 px-3">Active PINs</th>
                         <th className="py-3 px-3">Active Vendors</th>
                         <th className="py-3 px-3">Total Bookings</th>
                         <th className="py-3 px-3">Pending / Accepted / In-Prog</th>
@@ -1839,7 +1764,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                               {cs.active ? 'Active' : 'Paused'}
                             </span>
                           </td>
-                          <td className="py-3 px-3 font-semibold">{cs.pinCount} PINs</td>
                           <td className="py-3 px-3 font-semibold">{cs.activeVendorsCount}</td>
                           <td className="py-3 px-3 font-extrabold text-slate-950">
                             {cs.totalBookings}
@@ -1897,7 +1821,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                               {bk.bookingNumber}
                             </span>
                             <span className="text-xs font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-md">
-                              {bk.cityName} · {bk.pinCode}
+                              {bk.cityName}
                             </span>
                             <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-md bg-slate-100 text-slate-800">
                               {bk.status.replace(/_/g, ' ')}
@@ -1966,6 +1890,98 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           {/* =================================================================
               SECTION 2: BOOKING & DISPATCH MANAGEMENT
               ================================================================= */}
+          {activeSection === 'requests' && (
+            <section className="space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="font-extrabold text-2xl">Booking Requests</h1>
+                  <p className="text-slate-600 text-sm">Verify city, service scope, partner availability and price before committing to an appointment. No jobs or payments are created by these requests.</p>
+                </div>
+                <button type="button" onClick={() => loadAdminState(adminSession)} className="px-4 py-2 rounded-lg border bg-white font-semibold shrink-0">Refresh</button>
+              </div>
+              {!serviceRequests.length && <div className="bg-white border rounded-xl p-5 text-sm">No booking requests yet.</div>}
+              {serviceRequests.map(request => (
+                <article key={request.id} className="bg-white border rounded-xl p-5 space-y-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <h2 className="font-bold">{request.serviceTitle} · {request.cityName}</h2>
+                    <span className="font-semibold capitalize">{request.status}</span>
+                  </div>
+                  <div>{request.customerName} · <a href={`tel:+91${request.phone}`} className="text-teal-700 underline">{request.phone}</a></div>
+                  <div className="text-slate-600">Requested {new Date(request.createdAtIso).toLocaleString('en-IN')}{request.preferredDate ? ` · Preferred date ${request.preferredDate}` : ''}</div>
+                  {request.packageName && <p>Package: {request.packageName}</p>}
+                  {!!request.addonNames?.length && <p>Add-ons: {request.addonNames.join(', ')}</p>}
+                  <a className="text-teal-700 underline" target="_blank" rel="noreferrer"
+                    href={buildWhatsAppLink(request.phone, `Hi ${request.customerName}, this is TankmanPro. We received your request for ${request.serviceTitle} in ${request.cityName}. We will confirm availability, pricing and a suitable appointment before booking. No payment was collected.`)}>Open WhatsApp draft</a>
+                  {request.details && <p className="whitespace-pre-wrap break-words">{request.details}</p>}
+                  {request.status === 'contacted' && schedulingEnabled && (
+                    <details className="border rounded-lg p-3" open={schedulingRequest === request.id ? true : undefined}>
+                      <summary className="font-semibold cursor-pointer">Schedule with verified price and availability</summary>
+                      <form className="grid sm:grid-cols-2 gap-3 pt-3" onSubmit={async event => {
+                        event.preventDefault(); const values = new FormData(event.currentTarget);
+                        setSchedulingRequest(request.id); setUpdatingRequest(request.id);
+                        try {
+                          const result = await adminFetch(`/api/admin/service-requests/${request.id}/schedule`, { method:'POST',
+                            body: JSON.stringify({ vendorUid:values.get('vendorUid'), variantId:values.get('variantId'),
+                              addressLine:values.get('addressLine'), scheduledDate:values.get('scheduledDate'), timeWindow:values.get('timeWindow'),
+                              approvedAmountPaise:Math.round(Number(values.get('amount'))*100), unitCount:Number(values.get('unitCount')),
+                              tankCapacityLitres:values.get('tankCapacityLitres'), customerApproved:values.get('customerApproved')==='on' }) });
+                          setServiceRequests(items=>items.map(item=>item.id===request.id?result.request:item));
+                          showToast('success',`Appointment scheduled: ${result.bookingNumber}`); await loadAdminState();
+                        } catch (error) {
+                          showToast('error',error instanceof Error?error.message:'Could not schedule the appointment.');
+                        } finally { setUpdatingRequest(null); }
+                      }}>
+                        <label>Package <select name="variantId" className="block border p-2 rounded w-full" required defaultValue={request.variantId || ''}>
+                          <option value="">Choose the confirmed package</option>
+                          {services.find(item=>item.id===request.serviceId)?.variants.filter(item=>item.active).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select></label>
+                        <label>Partner <select name="vendorUid" className="block border p-2 rounded w-full" required>
+                          <option value="">Choose an eligible partner</option>
+                          {vendors.filter(v=>!v.isDemo && v.status==='active' && v.supportedCityIds.includes(request.cityId)
+                            && v.supportedServiceIds.includes(request.serviceId))
+                            .map(v=><option key={v.uid} value={v.uid}>{v.displayName}</option>)}
+                        </select></label>
+                        <label>Confirmed date <input required name="scheduledDate" type="date" className="block border p-2 rounded w-full" defaultValue={request.preferredDate}/></label>
+                        <label>Slot <select required name="timeWindow" className="block border p-2 rounded w-full">
+                          <option value="">Choose the confirmed slot</option>
+                          {['09:00 AM – 11:00 AM','12:00 PM – 02:00 PM','03:30 PM – 05:30 PM','05:30 PM – 07:30 PM'].map(slot=><option key={slot}>{slot}</option>)}
+                        </select></label>
+                        <label>Approved total (₹) <input required name="amount" min="0.01" step="0.01" type="number" className="block border p-2 rounded w-full" /></label>
+                        <label>Units <input required name="unitCount" defaultValue="1" min="1" max="20" type="number" className="block border p-2 rounded w-full"/></label>
+                        {services.find(item=>item.id===request.serviceId)?.bookingRequirements?.requireTankCapacity && (
+                          <label>Tank capacity <input required name="tankCapacityLitres" maxLength={50} placeholder="e.g. 500 litres" className="block border p-2 rounded w-full"/></label>
+                        )}
+                        <label className="sm:col-span-2">Verified service address <input required name="addressLine" minLength={5} maxLength={240} className="block border p-2 rounded w-full"/></label>
+                        <label className="sm:col-span-2 flex gap-2"><input type="checkbox" name="customerApproved" required />The customer agreed to the address, date, service, exact amount and pay after service.</label>
+                        <button type="submit" className="border rounded px-3 py-2" disabled={Boolean(updatingRequest)}>Confirm and assign appointment</button>
+                      </form>
+                    </details>
+                  )}
+                  {['pending','contacted'].includes(request.status) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {([request.status === 'pending' ? 'contacted' : 'closed', 'cancelled'] as ServiceRequestStatus[]).map(status => (
+                        <button key={status} type="button" disabled={Boolean(updatingRequest)}
+                          className="border rounded-lg px-3 py-1.5 font-semibold disabled:opacity-50"
+                          onClick={async () => {
+                            setUpdatingRequest(request.id);
+                            try {
+                              const result = await adminFetch(`/api/admin/service-requests/${request.id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+                              setServiceRequests(current => current.map(item => item.id === request.id ? result.request : item));
+                              showToast('success', 'Request status saved.');
+                            } catch (e) {
+                              showToast('error', e instanceof Error ? e.message : 'Could not save the request status.');
+                            } finally { setUpdatingRequest(null); }
+                          }}>
+                          {status === 'contacted' ? 'Mark contacted' : status === 'closed' ? 'Close request' : 'Cancel request'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
+
           {activeSection === 'bookings' && (
             <div className="space-y-6">
               {/* Header with Title and Clear All Button */}
@@ -2002,7 +2018,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                         setBookingSearch(e.target.value);
                         setBookingPage(1);
                       }}
-                      placeholder="Search booking #, customer name, phone, PIN..."
+                      placeholder="Search booking #, customer name, phone, city..."
                       className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl"
                     />
                   </div>
@@ -2024,16 +2040,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                     ))}
                   </select>
 
-                  <input
-                    type="text"
-                    value={bookingPinFilter}
-                    onChange={(e) => {
-                      setBookingPinFilter(e.target.value);
-                      setBookingPage(1);
-                    }}
-                    placeholder="Filter by 6-digit PIN"
-                    className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl"
-                  />
+
 
                   <select
                     aria-label="Filter bookings by status"
@@ -2084,7 +2091,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <thead>
                         <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                           <th className="py-3 px-3">Booking # & Customer</th>
-                          <th className="py-3 px-2.5">City & PIN</th>
+                          <th className="py-3 px-2.5">City</th>
                           <th className="py-3 px-2.5">Service & Slot</th>
                           <th className="py-3 px-2.5">Vendor</th>
                           <th className="py-3 px-2.5">Status & Total</th>
@@ -2115,7 +2122,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                               <td className="py-3 px-2.5">
                                 <div className="font-bold text-slate-900">{bk.cityName}</div>
                                 <div className="text-[11px] font-mono text-teal-700 font-bold whitespace-nowrap">
-                                  PIN {bk.pinCode}
                                 </div>
                               </td>
                               <td className="py-3 px-2.5">
@@ -2238,7 +2244,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                           </h3>
                           <p className="text-xs text-slate-600">
                             {selectedBooking.customerPhone} · {selectedBooking.addressLine},{' '}
-                            {selectedBooking.cityName} ({selectedBooking.pinCode})
+                            {selectedBooking.cityName}
                           </p>
                         </div>
                         <span className="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold uppercase">
@@ -2280,6 +2286,36 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                           </span>
                         </div>
                       </div>
+
+                      {selectedBooking.status === 'completed' && selectedBooking.paymentMethod === 'pay_after_service' && (
+                        <div className="border rounded-xl p-4 space-y-2 text-sm">
+                          {selectedBooking.servicePaymentReceipt ? (
+                            <button type="button" className="underline" onClick={() => downloadServiceReceipt(selectedBooking)}>Download recorded payment receipt</button>
+                          ) : (
+                            <>
+                              <p className="font-semibold">Record payment only after receiving the full {formatPaiseToInr((selectedBooking.priceSnapshot || selectedBooking.quoteSnapshot).finalTotalPaise)}.</p>
+                              <label>Payment method
+                                <select className="ml-2 border rounded px-2 py-1" value={collectedMethod} onChange={event=>setCollectedMethod(event.target.value)}>
+                                  <option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="other">Other</option>
+                                </select>
+                              </label>
+                              <label className="flex gap-2"><input type="checkbox" checked={confirmCollection} onChange={event=>setConfirmCollection(event.target.checked)} />I received the full amount</label>
+                              <button type="button" className="border rounded-lg px-3 py-1.5" disabled={!confirmCollection || recordingCollection}
+                                onClick={async () => {
+                                  setRecordingCollection(true);
+                                  try {
+                                    await adminFetch(`/api/admin/bookings/${selectedBooking.id}/record-payment`, { method:'POST',
+                                      body:JSON.stringify({ confirmedCollected:true, method:collectedMethod,
+                                        amountPaise:(selectedBooking.priceSnapshot || selectedBooking.quoteSnapshot).finalTotalPaise }) });
+                                    setConfirmCollection(false); await loadAdminState(); showToast('success','Payment recorded and receipt ready.');
+                                  } catch (err) {
+                                    showToast('error', err instanceof Error ? err.message : 'Could not record the payment.');
+                                  } finally { setRecordingCollection(false); }
+                                }}>Record payment received</button>
+                            </>
+                          )}
+                        </div>
+                      )}
 
                       {/* 1-Click WhatsApp Direct Dispatch Center */}
                       <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-50 via-teal-50/50 to-slate-50 border border-emerald-200/80 space-y-3">
@@ -2392,7 +2428,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <div className="space-y-2.5 pt-2 border-t border-slate-200">
                         <div className="flex items-center justify-between">
                           <label className="text-xs font-extrabold text-slate-950">
-                            Vendor Assignment (PIN {selectedBooking.pinCode})
+                            Vendor assignment in {selectedBooking.cityName}
                           </label>
                           <button
                             type="button"
@@ -2605,9 +2641,9 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                         categoryId: categories[0]?.id || 'cat_water_tank',
                         shortDescription: '',
                         fullDescription: '',
-                        imageUrl: '/assets/tankmanpro/water-tank.jpg',
+                        imageUrl: '',
                         durationMinutes: 60,
-                        basePricePaise: 49900,
+                        basePricePaise: undefined,
                         defaultPricingMode: 'city_fixed',
                         supportedCityIds: cities.map((c) => c.id),
                         status: 'published',
@@ -2685,8 +2721,9 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <input
                         type="number"
                         required
-                        min={99}
-                        value={Math.round((editingService.basePricePaise || 49900) / 100)}
+                        min={0.01}
+                        step={0.01}
+                        value={editingService.basePricePaise ? editingService.basePricePaise / 100 : ''}
                         onChange={(e) =>
                           setEditingService({
                             ...editingService,
@@ -3419,12 +3456,12 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           )}
 
           {/* =================================================================
-              SECTION 4: CITIES & 6-DIGIT PIN CODE MANAGEMENT + CSV BULK IMPORT
+              SECTION 4: CITY MANAGEMENT
               ================================================================= */}
           {activeSection === 'cities-pins' && (
             <div className="space-y-6">
-              {/* Top Row: Add City & Add Single PIN Code */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* City management */}
+              <div className="grid grid-cols-1 gap-6">
                 {/* City Manager */}
                 <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
                   <div className="flex items-center justify-between">
@@ -3460,7 +3497,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
 
                   <div className="divide-y divide-slate-200 border-t border-slate-200">
                     {cities.map((c) => {
-                      const pinCount = serviceAreas.filter((a) => a.cityId === c.id).length;
                       return (
                         <div
                           key={c.id}
@@ -3469,9 +3505,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                           <div>
                             <span className="font-extrabold text-slate-950">{c.name}</span>{' '}
                             <span className="text-slate-500">({c.state})</span>
-                            <span className="ml-2 text-[11px] font-semibold text-teal-700">
-                              {pinCount} PIN code(s)
-                            </span>
                           </div>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -3500,274 +3533,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                   </div>
                 </div>
 
-                {/* Single PIN Code Add / Conflict Check */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-950">
-                      Add / Update 6-Digit PIN Code
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Validates 6-digit Indian PIN format and checks for cross-city location conflicts.
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={(e) => handleAddPinCode(e, false)}
-                    className="space-y-3 text-xs"
-                  >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block font-bold text-slate-700 mb-1">
-                          6-Digit PIN Code *
-                        </label>
-                        <input
-                          type="text"
-                          maxLength={6}
-                          required
-                          value={newPinCode}
-                          onChange={(e) => setNewPinCode(e.target.value.replace(/\D/g, ''))}
-                          placeholder="e.g. 208005"
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono font-bold"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-bold text-slate-700 mb-1">
-                          Assign to City *
-                        </label>
-                        <select
-                          value={newPinCityId}
-                          onChange={(e) => setNewPinCityId(e.target.value)}
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl font-semibold"
-                        >
-                          {cities.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.state})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">
-                        Locality / Zone Label *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newPinZone}
-                        onChange={(e) => setNewPinZone(e.target.value)}
-                        placeholder="e.g. Kidwai Nagar & Saket Nagar"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer"
-                    >
-                      Verify & Save PIN Code Coverage
-                    </button>
-                  </form>
-                </div>
-              </div>
-
-              {/* Bulk CSV Import & Conflict Review Section */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-sm font-extrabold text-slate-950 flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-teal-700" />
-                      Bulk Import PIN Codes via Validated CSV
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Format: <code className="font-mono">pinCode,cityName,state,zoneLabel,active</code>.
-                      Catches duplicate PINs, invalid formats, and cross-city location conflicts before committing.
-                    </p>
-                  </div>
-                </div>
-
-                <textarea
-                  rows={4}
-                  value={csvText}
-                  onChange={(e) => setCsvText(e.target.value)}
-                  className="w-full p-3 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl"
-                />
-
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                    <input
-                      type="checkbox"
-                      checked={allowConflictOverride}
-                      onChange={(e) => setAllowConflictOverride(e.target.checked)}
-                    />
-                    <span>
-                      Approve & Override Cross-City Location Conflicts (if any detected during review)
-                    </span>
-                  </label>
-
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={handlePreviewCsv}
-                      className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer"
-                    >
-                      1. Validate & Preview CSV
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCommitCsv}
-                      className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      2. Commit Validated PINs
-                    </button>
-                  </div>
-                </div>
-
-                {csvPreviewResult && (
-                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                    <div className="font-extrabold text-slate-950">
-                      CSV Validation Report: {csvPreviewResult.summary.validCount} Valid ·{' '}
-                      <span className="text-amber-700">
-                        {csvPreviewResult.summary.conflictCount} Location Conflict(s)
-                      </span>{' '}
-                      ·{' '}
-                      <span className="text-rose-700">
-                        {csvPreviewResult.summary.invalidCount} Invalid / Duplicate
-                      </span>
-                    </div>
-                    <div className="max-h-40 overflow-y-auto space-y-1">
-                      {csvPreviewResult.rows.map((r) => (
-                        <div
-                          key={`${r.rowNumber}_${r.pinCode}`}
-                          className="flex items-center justify-between py-1 border-b border-slate-200/70"
-                        >
-                          <span className="font-mono font-bold">
-                            Row {r.rowNumber}: {r.pinCode} ({r.cityName} — {r.zoneLabel})
-                          </span>
-                          <span
-                            className={`font-semibold ${
-                              r.status === 'conflict'
-                                ? 'text-amber-700'
-                                : r.status === 'invalid'
-                                  ? 'text-rose-600'
-                                  : 'text-emerald-700'
-                            }`}
-                          >
-                            {r.reason}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Active PIN Codes Directory */}
-              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-                <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={pinSearch}
-                      onChange={(e) => setPinSearch(e.target.value)}
-                      placeholder="Search PIN code or locality..."
-                      className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg"
-                    />
-                    <select
-                      value={pinCityFilter}
-                      onChange={(e) => setPinCityFilter(e.target.value)}
-                      className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg font-semibold"
-                    >
-                      <option value="ALL">All Cities</option>
-                      {cities.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <span className="text-xs font-bold text-slate-600">
-                    Total Mapped PINs: {serviceAreas.length}
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                        <th className="py-3 px-4">6-Digit PIN</th>
-                        <th className="py-3 px-3">City</th>
-                        <th className="py-3 px-3">Zone / Neighbourhoods</th>
-                        <th className="py-3 px-3">Covering Vendors</th>
-                        <th className="py-3 px-3">Serviceability</th>
-                        <th className="py-3 px-4 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {serviceAreas
-                        .filter((a) => {
-                          if (pinCityFilter !== 'ALL' && a.cityId !== pinCityFilter) return false;
-                          if (pinSearch.trim()) {
-                            const q = pinSearch.trim().toLowerCase();
-                            return (
-                              a.pinCode.includes(q) || a.zoneLabel.toLowerCase().includes(q)
-                            );
-                          }
-                          return true;
-                        })
-                        .map((area) => {
-                          const city = cities.find((c) => c.id === area.cityId);
-                          const areaVendors = vendors.filter((v) =>
-                            v.supportedAreaPins.includes(area.pinCode)
-                          );
-                          return (
-                            <tr key={area.id} className="hover:bg-slate-50">
-                              <td className="py-3 px-4 font-mono font-extrabold text-slate-950">
-                                {area.pinCode}
-                              </td>
-                              <td className="py-3 px-3 font-bold text-slate-800">
-                                {city?.name || area.cityName || area.cityId}
-                              </td>
-                              <td className="py-3 px-3 text-slate-600">{area.zoneLabel}</td>
-                              <td className="py-3 px-3">
-                                {areaVendors.length > 0 ? (
-                                  <span className="font-semibold text-teal-700">
-                                    {areaVendors.map((v) => v.displayName).join(', ')}
-                                  </span>
-                                ) : (
-                                  <span className="text-amber-700 font-semibold">
-                                    No vendor assigned
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3 px-3">
-                                <span
-                                  className={`inline-flex px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                    area.active
-                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                      : 'bg-slate-200 text-slate-600'
-                                  }`}
-                                >
-                                  {area.active ? 'Serviceable' : 'Disabled'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right">
-                                <button
-                                  type="button"
-                                  onClick={() => handleTogglePinArea(area)}
-                                  className="px-3 py-1 rounded-lg border border-slate-300 hover:bg-slate-100 font-bold text-slate-700 cursor-pointer"
-                                >
-                                  {area.active ? 'Disable PIN' : 'Enable PIN'}
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
               </div>
             </div>
           )}
@@ -3822,7 +3587,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       password: '',
                       status: 'active',
                       supportedCityIds: ['city_kanpur'],
-                      supportedAreaPins: ['208001', '208002'],
                       supportedServiceIds: ['svc_water_tank_cleaning'],
                       maxActiveJobs: 6,
                       commissionPercent: 18,
@@ -3974,7 +3738,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                     </div>
                   </div>
 
-                  {/* Assign Cities, PINs & Services */}
+                  {/* Assign cities and services */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-200">
                     <div>
                       <label className="block font-bold text-slate-700 mb-1.5">
@@ -3999,38 +3763,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                                 }}
                               />
                               <span>{c.name}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1.5">
-                        Assigned 6-Digit PIN Codes
-                      </label>
-                      <div className="max-h-32 overflow-y-auto space-y-1 border border-slate-200 rounded-xl p-2">
-                        {serviceAreas.map((a) => {
-                          const checked = (editingVendor.supportedAreaPins || []).includes(
-                            a.pinCode
-                          );
-                          return (
-                            <label key={a.pinCode} className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => {
-                                  const curr = editingVendor.supportedAreaPins || [];
-                                  setEditingVendor({
-                                    ...editingVendor,
-                                    supportedAreaPins: e.target.checked
-                                      ? [...curr, a.pinCode]
-                                      : curr.filter((p) => p !== a.pinCode),
-                                  });
-                                }}
-                              />
-                              <span className="font-mono font-bold">{a.pinCode}</span>
-                              <span className="text-slate-500 truncate">{a.zoneLabel}</span>
                             </label>
                           );
                         })}
@@ -4095,7 +3827,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
                         <th className="py-3 px-4">Vendor ID & Name</th>
                         <th className="py-3 px-3">Login Identity & Phone</th>
-                        <th className="py-3 px-3">Cities & PIN Coverage</th>
+                        <th className="py-3 px-3">Cities</th>
                         <th className="py-3 px-3">Authorized Services</th>
                         <th className="py-3 px-3">Performance & Load</th>
                         <th className="py-3 px-3">Status</th>
@@ -4154,7 +3886,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                                     .join(', ')}
                                 </div>
                                 <div className="text-[11px] font-mono text-teal-700">
-                                  PINs: {vnd.supportedAreaPins.join(', ')}
                                 </div>
                               </td>
                               <td className="py-3.5 px-3">
@@ -4349,7 +4080,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                     >
                       <option value="manual">Manual Admin Dispatch</option>
                       <option value="auto_lowest_load">
-                        Automatic (By City + PIN + Lowest Vendor Load)
+                        Automatic (City and lowest eligible partner load)
                       </option>
                     </select>
                   </div>
